@@ -8,7 +8,13 @@
 ![License](https://img.shields.io/github/license/kelecc/epic-cn)
 ![Python](https://img.shields.io/badge/python-3.8+-blue)
 
-![界面预览](assets/screenshot.png)
+## 📸 界面预览
+
+![工具界面](assets/gui-screenshot.png)
+
+## ✅ 实际效果
+
+![Epic 库汉化效果](assets/epic-library-screenshot.png)
 
 ## ✨ 特性
 
@@ -214,7 +220,6 @@ epic-cn/
 ## 🙏 致谢
 
 - 译名来源：Steam 商店、Epic 商店、玩家社区
-- 灵感来源：[Steam 库中文化工具](../steam-cn)
 
 ---
 
