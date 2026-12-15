@@ -19,16 +19,16 @@
 
 ### 方式一：直接下载 exe（推荐）
 
-前往 [Releases](https://github.com/你的用户名/epic-cn/releases) 页面下载最新版本：
+前往 [Releases](https://github.com/kelecc/epic-cn/releases) 页面下载最新版本：
 
-- `Epic 库中文化工具.exe`（约 12 MB）
-- 双击即可运行，**无需安装 Python**
+- `epic-cn.zip`（约 40 MB）
+- 解压后双击 `epic-cn/epic-cn.exe` 即可运行，**无需安装 Python**
 
 ### 方式二：从源码运行
 
 ```bash
 # 克隆仓库
-git clone https://github.com/你的用户名/epic-cn.git
+git clone https://github.com/kelecc/epic-cn.git
 cd epic-cn
 
 # 运行（需要 Python 3.8+）
