@@ -1,0 +1,540 @@
+# -*- coding: utf-8 -*-
+"""
+Epic 库中文化工具 —— MarcoMovie 风格界面
+
+运行：python src/epiccn_gui.py
+"""
+import os
+import sys
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import epiccn_core as core
+
+APP_TITLE = 'Epic 库中文化工具'
+
+# ============================================================ MarcoMovie 风格配色
+C = {
+    'bg': '#ffffff',          # 纯白背景
+    'surface': '#ffffff',     # 白色卡片
+    'surface2': '#f8f9fa',    # 浅灰背景
+    'border': '#e9ecef',      # 浅灰边框
+    'text': '#212529',        # 深灰文字
+    'text2': '#6c757d',       # 中灰文字
+    'text3': '#adb5bd',       # 浅灰文字
+    'accent': '#4dabf7',      # 蓝色主色
+    'accent2': '#339af0',     # 深蓝
+    'success': '#51cf66',     # 绿色
+    'warning': '#ffd43b',     # 黄色
+    'danger': '#ff6b6b',      # 红色
+    'tag_zh': '#d3f9d8',      # 已汉化标签
+    'tag_mixed': '#fff3bf',   # 混写标签
+    'tag_en': '#ffe3e3',      # 英文标签
+    'sel': '#e7f5ff',         # 选中
+    'shadow': '#00000010',    # 阴影
+}
+
+STATUS_LABEL = {'zh': '已汉化', 'mixed': '中英混写', 'en': '纯英文'}
+KIND_LABEL = core.KIND_LABEL
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title(APP_TITLE)
+        self.root.geometry('1400x900')
+        self.root.minsize(1100, 700)
+        self.root.configure(bg=C['bg'])
+
+        self.rows = []
+        self.filtered = []
+        self.sort_key = 'status'
+        self.sort_desc = False
+        self.busy = False
+
+        self._style()
+        self._build()
+        self.refresh()
+
+    # ============================================================ 样式
+    def _style(self):
+        st = ttk.Style()
+        try:
+            st.theme_use('clam')
+        except Exception:
+            pass
+
+        # 全局
+        st.configure('.', background=C['bg'], foreground=C['text'],
+                     font=('Microsoft YaHei UI', 11), borderwidth=0)
+        st.configure('TFrame', background=C['bg'])
+
+        # 标签
+        st.configure('TLabel', background=C['bg'], foreground=C['text'])
+        st.configure('Sub.TLabel', background=C['bg'], foreground=C['text2'])
+        st.configure('Dim.TLabel', background=C['bg'], foreground=C['text3'])
+        st.configure('Title.TLabel', background=C['bg'], foreground=C['text'],
+                     font=('Microsoft YaHei UI', 28, 'bold'))
+        st.configure('Subtitle.TLabel', background=C['bg'],
+                     foreground=C['text2'], font=('Microsoft YaHei UI', 13))
+        st.configure('StatNum.TLabel', background=C['surface'],
+                     foreground=C['text'], font=('Microsoft YaHei UI', 42, 'bold'))
+        st.configure('StatLabel.TLabel', background=C['surface'],
+                     foreground=C['text2'], font=('Microsoft YaHei UI', 11))
+
+        # 按钮
+        st.configure('TButton', background=C['surface2'], foreground=C['text'],
+                     borderwidth=0, focusthickness=0, padding=(20, 10),
+                     font=('Microsoft YaHei UI', 11))
+        st.map('TButton', background=[('active', C['border'])])
+        st.configure('Primary.TButton', background=C['accent'],
+                     foreground='#ffffff', font=('Microsoft YaHei UI', 12, 'bold'))
+        st.map('Primary.TButton', background=[('active', C['accent2'])])
+        st.configure('Ghost.TButton', background=C['bg'], foreground=C['text2'])
+        st.map('Ghost.TButton', background=[('active', C['surface2'])])
+
+        # 表格
+        st.configure('Treeview', background=C['surface'],
+                     fieldbackground=C['surface'], foreground=C['text'],
+                     rowheight=40, borderwidth=0)
+        st.configure('Treeview.Heading', background=C['surface2'],
+                     foreground=C['text2'],
+                     font=('Microsoft YaHei UI', 11, 'bold'),
+                     relief='flat', padding=(0, 12))
+        st.map('Treeview.Heading', background=[('active', C['border'])])
+        st.map('Treeview', background=[('selected', C['sel'])])
+
+        # 输入框
+        st.configure('TEntry', fieldbackground=C['surface'],
+                     foreground=C['text'], borderwidth=1,
+                     insertcolor=C['text'], padding=12)
+        st.configure('TCombobox', fieldbackground=C['surface'],
+                     foreground=C['text'], background=C['surface'],
+                     borderwidth=1, padding=10)
+
+        # 进度条
+        st.configure('TProgressbar', background=C['accent'],
+                     troughcolor=C['surface2'], borderwidth=0)
+
+        # 滚动条
+        st.configure('Vertical.TScrollbar', background=C['surface2'],
+                     troughcolor=C['bg'], borderwidth=0, arrowsize=16)
+        st.map('Vertical.TScrollbar', background=[('active', C['border'])])
+
+    # ============================================================ 布局
+    def _build(self):
+        # ---------- 顶部标题区 ----------
+        header = ttk.Frame(self.root, padding=(48, 40, 48, 24))
+        header.pack(fill='x')
+
+        ttk.Label(header, text='Epic 库中文化工具',
+                  style='Title.TLabel').pack(anchor='w')
+        ttk.Label(header, text='把 Epic 游戏库里的英文名换成中文',
+                  style='Subtitle.TLabel').pack(anchor='w', pady=(12, 0))
+
+        # ---------- 统计卡片 ----------
+        stats = ttk.Frame(self.root, padding=(48, 0, 48, 32))
+        stats.pack(fill='x')
+
+        self.stat_cards = {}
+        for key, label, color in [
+            ('total', '库内条目', C['text']),
+            ('zh', '已汉化', C['success']),
+            ('mixed', '中英混写', C['warning']),
+            ('en', '纯英文', C['danger'])
+        ]:
+            card = ttk.Frame(stats, style='TFrame')
+            card.pack(side='left', fill='x', expand=True, padx=(0, 20))
+
+            inner = ttk.Frame(card, style='TFrame', padding=(32, 28))
+            inner.pack(fill='both', expand=True)
+
+            v = tk.StringVar(value='-')
+            self.stat_cards[key] = v
+            ttk.Label(inner, textvariable=v,
+                      style='StatNum.TLabel').pack(anchor='w')
+            ttk.Label(inner, text=label,
+                      style='StatLabel.TLabel').pack(anchor='w', pady=(12, 0))
+
+        # ---------- 工具栏 ----------
+        toolbar = ttk.Frame(self.root, padding=(48, 0, 48, 20))
+        toolbar.pack(fill='x')
+
+        # 搜索框
+        search_frame = ttk.Frame(toolbar)
+        search_frame.pack(side='left', fill='x', expand=True, padx=(0, 24))
+
+        ttk.Label(search_frame, text='🔍', style='Sub.TLabel').pack(side='left')
+        self.q = tk.StringVar()
+        self.q.trace_add('write', lambda *a: self.apply_filter())
+        ttk.Entry(search_frame, textvariable=self.q, width=35).pack(
+            side='left', fill='x', expand=True, padx=(12, 0))
+
+        # 筛选
+        ttk.Label(toolbar, text='状态', style='Sub.TLabel').pack(side='left')
+        self.flt = tk.StringVar(value='全部')
+        cb = ttk.Combobox(toolbar, textvariable=self.flt, width=12,
+                          state='readonly',
+                          values=['全部', '未汉化', '纯英文', '中英混写', '已汉化'])
+        cb.pack(side='left', padx=(12, 24))
+        cb.bind('<<ComboboxSelected>>', lambda e: self.apply_filter())
+
+        ttk.Label(toolbar, text='类型', style='Sub.TLabel').pack(side='left')
+        self.kf = tk.StringVar(value='全部类型')
+        kb = ttk.Combobox(toolbar, textvariable=self.kf, width=12,
+                          state='readonly',
+                          values=['全部类型', '游戏', 'DLC', '附加内容', '引擎'])
+        kb.pack(side='left', padx=(12, 24))
+        kb.bind('<<ComboboxSelected>>', lambda e: self.apply_filter())
+
+        self.count = ttk.Label(toolbar, text='', style='Sub.TLabel')
+        self.count.pack(side='left')
+
+        # 右侧按钮
+        ttk.Button(toolbar, text='刷新', style='Ghost.TButton',
+                   command=self.refresh).pack(side='right', padx=(0, 12))
+        ttk.Button(toolbar, text='导出清单', style='Ghost.TButton',
+                   command=self.export_list).pack(side='right')
+
+        # ---------- 表格区 ----------
+        table_frame = ttk.Frame(self.root, padding=(48, 0, 48, 24))
+        table_frame.pack(fill='both', expand=True)
+
+        cols = ('status', 'kind', 'title', 'zh')
+        self.tree = ttk.Treeview(table_frame, columns=cols, show='headings',
+                                 selectmode='browse')
+        for c, text, w, anchor, stretch in (
+                ('status', '状态', 110, 'center', False),
+                ('kind', '类型', 100, 'center', False),
+                ('title', '当前名称', 480, 'w', True),
+                ('zh', '中文名', 380, 'w', True)):
+            self.tree.heading(c, text=text,
+                              command=lambda cc=c: self.sort_by(cc))
+            self.tree.column(c, width=w, anchor=anchor, minwidth=100,
+                             stretch=stretch)
+        self.tree.tag_configure('zh', background=C['tag_zh'])
+        self.tree.tag_configure('mixed', background=C['tag_mixed'])
+        self.tree.tag_configure('en', background=C['tag_en'])
+
+        vs = ttk.Scrollbar(table_frame, orient='vertical',
+                           command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vs.set)
+        self.tree.pack(side='left', fill='both', expand=True)
+        vs.pack(side='right', fill='y')
+
+        self.tree.bind('<Double-1>', lambda e: self.edit_selected())
+        self.tree.bind('<Return>', lambda e: self.edit_selected())
+        self.tree.bind('<<TreeviewSelect>>', lambda e: self.on_select())
+
+        # ---------- 编辑区 ----------
+        edit_frame = ttk.Frame(self.root, padding=(48, 0, 48, 24))
+        edit_frame.pack(fill='x')
+
+        edit_card = ttk.Frame(edit_frame, style='TFrame', padding=(36, 32))
+        edit_card.pack(fill='x')
+
+        # 原名行
+        ttk.Label(edit_card, text='原名', style='Sub.TLabel').grid(
+            row=0, column=0, sticky='w')
+        self.lbl_origin = ttk.Label(edit_card, text='（在上方选中一条）',
+                                    style='TLabel')
+        self.lbl_origin.grid(row=0, column=1, columnspan=3, sticky='w',
+                             padx=(24, 0))
+
+        # 中文名行
+        ttk.Label(edit_card, text='中文名', style='Sub.TLabel').grid(
+            row=1, column=0, sticky='w', pady=(20, 0))
+        self.zh = tk.StringVar()
+        self.ent = ttk.Entry(edit_card, textvariable=self.zh)
+        self.ent.grid(row=1, column=1, sticky='we', padx=(24, 20),
+                      pady=(20, 0))
+        self.ent.bind('<Return>', lambda e: self.save_one())
+
+        ttk.Button(edit_card, text='保存', style='Primary.TButton',
+                   command=self.save_one).grid(row=1, column=2,
+                                               pady=(20, 0), padx=(0, 12))
+        ttk.Button(edit_card, text='恢复原名', style='Ghost.TButton',
+                   command=self.revert_one).grid(row=1, column=3,
+                                                 pady=(20, 0))
+        edit_card.columnconfigure(1, weight=1)
+
+        # ---------- 底栏 ----------
+        bottom = ttk.Frame(self.root, padding=(48, 0, 48, 36))
+        bottom.pack(fill='x')
+
+        self.msg = ttk.Label(bottom, text='就绪', style='Sub.TLabel')
+        self.msg.pack(side='left')
+
+        self.prog = ttk.Progressbar(bottom, mode='determinate', length=200)
+        self.prog.pack(side='right', padx=(0, 24))
+
+        ttk.Button(bottom, text='还原备份', style='Ghost.TButton',
+                   command=self.restore).pack(side='right', padx=(0, 12))
+        ttk.Button(bottom, text='仅写入（不启动）', style='Ghost.TButton',
+                   command=lambda: self.apply_all(launch=False)).pack(
+                       side='right', padx=(0, 12))
+        ttk.Button(bottom, text='一键汉化并重启 Epic', style='Primary.TButton',
+                   command=self.apply_all).pack(side='right')
+
+    # ============================================================ 数据
+    def say(self, text):
+        self.msg.configure(text=text)
+
+    def refresh(self):
+        if self.busy:
+            return
+        self.say('正在读取 Epic 缓存…')
+
+        def work():
+            rows = core.read_all()
+            table = core.full_table()
+            self.root.after(0, lambda: self._after_read(rows, table))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_read(self, rows, table):
+        self.rows = []
+        for r in rows:
+            t = r['title']
+            self.rows.append({
+                'key': r.get('key', ''),
+                'title': t,
+                'status': core.status_of(t),
+                'zh': table.get(t, ''),
+                'kind': r.get('kind', 'game'),
+            })
+        self.apply_filter()
+        n = {'total': len(self.rows)}
+        for k in ('zh', 'mixed', 'en'):
+            n[k] = sum(1 for r in self.rows if r['status'] == k)
+        for k, v in self.stat_cards.items():
+            v.set(str(n[k]))
+        self.say('读取完成')
+
+    def apply_filter(self):
+        q = self.q.get().strip().lower()
+        f = self.flt.get()
+        kf = self.kf.get()
+        kind_map = {'游戏': 'game', 'DLC': 'dlc',
+                    '附加内容': 'extra', '引擎': 'engine'}
+        out = []
+        for r in self.rows:
+            if f == '未汉化' and r['status'] == 'zh':
+                continue
+            if f == '纯英文' and r['status'] != 'en':
+                continue
+            if f == '中英混写' and r['status'] != 'mixed':
+                continue
+            if f == '已汉化' and r['status'] != 'zh':
+                continue
+            if kf != '全部类型' and r['kind'] != kind_map.get(kf):
+                continue
+            if q and q not in f"{r['title']} {r['zh']}".lower():
+                continue
+            out.append(r)
+
+        order = {'en': 0, 'mixed': 1, 'zh': 2}
+        k, rev = self.sort_key, self.sort_desc
+        if k == 'status':
+            out.sort(key=lambda r: (order[r['status']], r['title'].lower()),
+                     reverse=rev)
+        elif k == 'title':
+            out.sort(key=lambda r: r['title'].lower(), reverse=rev)
+        elif k == 'kind':
+            out.sort(key=lambda r: (r['kind'], r['title'].lower()), reverse=rev)
+        else:
+            out.sort(key=lambda r: (r['zh'] or '').lower(), reverse=rev)
+
+        self.filtered = out
+        self.tree.delete(*self.tree.get_children())
+        for i, r in enumerate(out):
+            self.tree.insert('', 'end', iid=str(i), values=(
+                STATUS_LABEL[r['status']],
+                KIND_LABEL.get(r['kind'], '游戏'),
+                r['title'], r['zh'] or ''), tags=(r['status'],))
+        self.count.configure(text=f'显示 {len(out)} / {len(self.rows)}')
+
+    def sort_by(self, col):
+        if self.sort_key == col:
+            self.sort_desc = not self.sort_desc
+        else:
+            self.sort_key, self.sort_desc = col, False
+        self.apply_filter()
+
+    def on_select(self):
+        sel = self.tree.selection()
+        if not sel:
+            self.lbl_origin.configure(text='（在上方选中一条）')
+            self.zh.set('')
+            return
+        r = self.filtered[int(sel[0])]
+        self.lbl_origin.configure(text=r['title'])
+        self.zh.set(r['zh'] or r['title'])
+
+    # ============================================================ 编辑
+    def edit_selected(self):
+        self.on_select()
+        self.ent.focus_set()
+        self.ent.select_range(0, 'end')
+
+    def save_one(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo('提示', '先在上方选中一条')
+            return
+        r = self.filtered[int(sel[0])]
+        val = self.zh.get().strip()
+        if not val:
+            messagebox.showwarning('提示', '中文名不能为空')
+            return
+        if val == r['title']:
+            messagebox.showwarning('提示', '中文名和原名相同，无需保存')
+            return
+        ut = core.load_user_table()
+        ut[r['title']] = val
+        core.save_user_table(ut)
+        r['zh'] = val
+        self.say(f'已保存：{r["title"]}  →  {val}')
+        self.apply_filter()
+
+    def revert_one(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        r = self.filtered[int(sel[0])]
+        ut = core.load_user_table()
+        if r['title'] not in ut:
+            messagebox.showinfo('提示', '这一条没有手动改过')
+            return
+        del ut[r['title']]
+        core.save_user_table(ut)
+        r['zh'] = core.load_base_table().get(r['title'], '')
+        self.say(f'已恢复：{r["title"]}')
+        self.apply_filter()
+
+    # ============================================================ 应用
+    def apply_all(self, launch=True):
+        if self.busy:
+            return
+        if core.epic_running():
+            if not messagebox.askyesno(
+                    '需要关闭 Epic',
+                    '写入前必须完全退出 Epic。\n\n现在自动关闭并继续？'):
+                return
+            self.say('正在关闭 Epic…')
+            self.root.update_idletasks()
+            core.close_epic()
+
+        self.busy = True
+        self.prog['value'] = 0
+        self.say('正在写入缓存…')
+
+        def work():
+            try:
+                n, missed, bk = core.apply_to_cache(
+                    progress=lambda i, t: self.root.after(
+                        0, lambda i=i, t=t: self.prog.configure(
+                            value=i * 100 / t)))
+                self.root.after(0, lambda: self._after_apply(n, missed, bk,
+                                                             launch))
+            except Exception as ex:
+                self.root.after(0, lambda: self._fail(str(ex)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_apply(self, n, missed, bk, launch):
+        self.busy = False
+        self.prog['value'] = 100
+        if launch:
+            core.launch_epic()
+        self.refresh()
+        msg = f'已写入 {n} 项。\n\n备份位置：{bk}'
+        if missed:
+            msg += f'\n\n仍有 {len(missed)} 项未汉化：\n'
+            msg += '\n'.join(missed[:12])
+            if len(missed) > 12:
+                msg += f'\n… 另有 {len(missed) - 12} 项'
+        messagebox.showinfo('完成', msg)
+
+    def _fail(self, err):
+        self.busy = False
+        self.say('失败：' + err)
+        messagebox.showerror('失败', err)
+
+    # ============================================================ 还原
+    def restore(self):
+        bks = core.list_backups()
+        if not bks:
+            messagebox.showinfo('提示', '还没有任何备份')
+            return
+        names = [os.path.basename(b) for b in bks[:10]]
+        dlg = tk.Toplevel(self.root)
+        dlg.title('还原备份')
+        dlg.transient(self.root)
+        dlg.grab_set()
+        dlg.configure(bg=C['bg'])
+        ttk.Label(dlg, text='选择要还原的备份（按时间倒序）',
+                  padding=(32, 28, 32, 20)).pack(anchor='w')
+        lb = tk.Listbox(dlg, bg=C['surface'], fg=C['text'], borderwidth=0,
+                        highlightthickness=0, font=('Consolas', 11),
+                        activestyle='none', selectbackground=C['sel'])
+        for nm in names:
+            lb.insert('end', '  ' + nm)
+        lb.pack(fill='both', expand=True, padx=32, pady=(0, 24))
+        lb.selection_set(0)
+
+        def ok():
+            i = lb.curselection()
+            if not i:
+                return
+            if core.epic_running():
+                messagebox.showwarning('提示', '请先完全退出 Epic', parent=dlg)
+                return
+            ok_, msg = core.restore_backup(bks[i[0]])
+            dlg.destroy()
+            messagebox.showinfo('还原', msg)
+            self.refresh()
+
+        bt = ttk.Frame(dlg, padding=(32, 0, 32, 28))
+        bt.pack(fill='x')
+        ttk.Button(bt, text='取消', style='Ghost.TButton',
+                   command=dlg.destroy).pack(side='right')
+        ttk.Button(bt, text='还原', style='Primary.TButton',
+                   command=ok).pack(side='right', padx=(0, 12))
+
+    # ============================================================ 导出
+    def export_list(self):
+        todo = [r for r in self.rows if r['status'] != 'zh']
+        if not todo:
+            messagebox.showinfo('提示', '全部已汉化，没有可导出的条目')
+            return
+        path = filedialog.asksaveasfilename(
+            title='导出未汉化清单', defaultextension='.txt',
+            initialfile='未汉化清单.txt',
+            filetypes=[('文本文件', '*.txt'), ('所有文件', '*.*')])
+        if not path:
+            return
+        with open(path, 'w', encoding='utf-8') as fp:
+            fp.write('# 填上中文名后贴进 src/epic_names_cn.py\n\n')
+            for r in todo:
+                fp.write(f'    "{r["title"]}": "",\n')
+        self.say(f'已导出 {len(todo)} 项')
+        messagebox.showinfo('完成', f'已导出 {len(todo)} 项')
+
+
+def main():
+    root = tk.Tk()
+    try:
+        root.iconbitmap(default='')
+    except Exception:
+        pass
+    App(root)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

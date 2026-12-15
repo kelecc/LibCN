@@ -1,0 +1,112 @@
+# -*- coding: utf-8 -*-
+"""
+打包脚本：将 Epic 库中文化工具打包成可分发的 zip
+
+运行：python build.py
+输出：dist/epic-cn.zip（包含整个程序目录，用户解压后双击 epic-cn.exe 即可）
+
+为什么用 onedir 而不是 onefile：
+  onefile 模式需要在临时目录解压，某些环境下会报
+  "Could not create temporary directory!" 错误。
+  onedir 模式更稳定，且用户解压后直接双击即可运行。
+"""
+import os
+import sys
+import subprocess
+import shutil
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+os.chdir(HERE)
+
+print("=" * 60)
+print("Epic 库中文化工具 - 打包脚本")
+print("=" * 60)
+print()
+
+# 检查 PyInstaller
+try:
+    import PyInstaller
+    print(f"✓ PyInstaller {PyInstaller.__version__} 已安装")
+except ImportError:
+    print("✗ PyInstaller 未安装，正在安装...")
+    subprocess.run([sys.executable, "-m", "pip", "install", "pyinstaller", "-q"])
+    import PyInstaller
+    print(f"✓ PyInstaller {PyInstaller.__version__} 安装完成")
+
+print()
+print("清理旧文件...")
+for d in ["build", "dist"]:
+    if os.path.exists(d):
+        shutil.rmtree(d)
+for f in os.listdir("."):
+    if f.endswith(".spec"):
+        os.remove(f)
+
+print()
+print("开始打包（onedir 模式）...")
+print()
+
+# PyInstaller 命令
+cmd = [
+    sys.executable, "-m", "PyInstaller",
+    "--onedir",             # 打包成目录（更稳定）
+    "--windowed",           # 无控制台窗口
+    "--name", "epic-cn",    # 输出目录名
+    "--icon", "assets/icon.ico",  # 应用图标
+    "--noupx",              # 不使用 UPX 压缩
+    "--clean",              # 清理临时文件
+    "--noconfirm",          # 不询问确认
+    # 包含所有需要的数据文件
+    "--add-data", f"src{os.pathsep}src/",
+    # 显式导入所有模块
+    "--hidden-import", "tkinter",
+    "--hidden-import", "tkinter.ttk",
+    "--hidden-import", "tkinter.messagebox",
+    "--hidden-import", "tkinter.filedialog",
+    "--hidden-import", "epiccn_core",
+    "--hidden-import", "epic_names_cn",
+    "--hidden-import", "popular_names",
+    # 主程序
+    "src/epiccn_gui.py",
+]
+
+result = subprocess.run(cmd, capture_output=True, text=True)
+
+if result.returncode != 0:
+    print("✗ 打包失败")
+    print("STDOUT:", result.stdout[-500:] if result.stdout else "")
+    print("STDERR:", result.stderr[-500:] if result.stderr else "")
+    sys.exit(1)
+
+# 复制 README 和 LICENSE 到输出目录
+dist_dir = os.path.join("dist", "epic-cn")
+for f in ["README.md", "LICENSE"]:
+    src = os.path.join(HERE, f)
+    if os.path.exists(src):
+        shutil.copy2(src, os.path.join(dist_dir, f))
+
+# 创建 zip
+zip_name = "epic-cn.zip"
+zip_path = os.path.join("dist", zip_name)
+print()
+print(f"正在创建 {zip_name}...")
+with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+    for root, dirs, files in os.walk(dist_dir):
+        for f in files:
+            full = os.path.join(root, f)
+            arcname = os.path.relpath(full, "dist")
+            zf.write(full, arcname)
+
+size_mb = os.path.getsize(zip_path) / (1024 * 1024)
+print()
+print(f"✓ 打包成功！")
+print(f"  输出：{zip_path}")
+print(f"  大小：{size_mb:.1f} MB")
+print()
+print("分发方式：")
+print(f"  1. 在 GitHub Release 中上传 {zip_name}")
+print(f"  2. 用户下载后解压，双击 epic-cn\\epic-cn.exe 即可运行")
+print(f"  3. 无需安装 Python")
+print()
+print("完成！")
