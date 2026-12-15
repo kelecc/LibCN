@@ -33,8 +33,8 @@
 
 前往 [Releases](https://github.com/kelecc/epic-cn/releases) 页面下载最新版本：
 
-- `epic-cn.zip`（约 40 MB）
-- 解压后双击 `epic-cn/epic-cn.exe` 即可运行，**无需安装 Python**
+- `epic-cn.exe`（约 40 MB）
+- 双击 `epic-cn.exe` 即可运行，**无需安装 Python**
 
 ### 方式二：从源码运行
 
