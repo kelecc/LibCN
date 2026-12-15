@@ -2,6 +2,12 @@
 
 把 Epic 游戏库里的英文名换成中文，支持手动编辑、批量汉化、备份还原。
 
+![GitHub release](https://img.shields.io/github/v/release/kelecc/epic-cn)
+![GitHub stars](https://img.shields.io/github/stars/kelecc/epic-cn?style=social)
+![GitHub downloads](https://img.shields.io/github/downloads/kelecc/epic-cn/total)
+![License](https://img.shields.io/github/license/kelecc/epic-cn)
+![Python](https://img.shields.io/badge/python-3.8+-blue)
+
 ![界面预览](assets/screenshot.png)
 
 ## ✨ 特性
