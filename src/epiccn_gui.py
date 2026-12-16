@@ -41,13 +41,54 @@ C = {
 STATUS_LABEL = {'zh': '已汉化', 'mixed': '中英混写', 'en': '纯英文'}
 KIND_LABEL = core.KIND_LABEL
 
+# 两套界面尺寸：窗口较大用 normal，窗口较小时自动切到 compact，
+# 这样即使不最大化，底部按钮和工具栏也不会被挤出窗口。
+LAYOUTS = {
+    'normal': {
+        'pad_x': 48,
+        'header_pad': (48, 24, 48, 14),
+        'stats_pad': (48, 0, 48, 22),
+        'toolbar_pad': (48, 0, 48, 14),
+        'table_pad': (48, 0, 48, 16),
+        'edit_frame_pad': (48, 0, 48, 16),
+        'edit_card_pad': (28, 18),
+        'bottom_pad': (48, 0, 48, 22),
+        'stat_card_pad': (24, 16),
+        'title_font': 28, 'subtitle_font': 13, 'stat_num_font': 40,
+        'stat_label_font': 11, 'base_font': 11,
+        'button_font': 11, 'primary_font': 12,
+        'button_pad': (20, 9), 'primary_pad': (22, 9),
+        'entry_pad': (10, 8), 'combo_pad': (10, 8),
+        'row_height': 40, 'head_font': 11, 'head_pad': (0, 10),
+        'search_width': 28, 'combo_width': 12, 'prog_len': 200,
+        'col_status': 110, 'col_kind': 100,
+    },
+    'compact': {
+        'pad_x': 28,
+        'header_pad': (28, 16, 28, 8),
+        'stats_pad': (28, 0, 28, 12),
+        'toolbar_pad': (28, 0, 28, 10),
+        'table_pad': (28, 0, 28, 10),
+        'edit_frame_pad': (28, 0, 28, 10),
+        'edit_card_pad': (18, 12),
+        'bottom_pad': (28, 0, 28, 14),
+        'stat_card_pad': (14, 10),
+        'title_font': 20, 'subtitle_font': 10, 'stat_num_font': 26,
+        'stat_label_font': 9, 'base_font': 10,
+        'button_font': 10, 'primary_font': 10,
+        'button_pad': (12, 5), 'primary_pad': (14, 5),
+        'entry_pad': (8, 6), 'combo_pad': (6, 4),
+        'row_height': 32, 'head_font': 10, 'head_pad': (0, 6),
+        'search_width': 14, 'combo_width': 10, 'prog_len': 120,
+        'col_status': 84, 'col_kind': 72,
+    },
+}
+
 
 class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_TITLE)
-        self.root.geometry('1400x900')
-        self.root.minsize(1100, 700)
         self.root.configure(bg=C['bg'])
 
         self.rows = []
@@ -55,14 +96,105 @@ class App:
         self.sort_key = 'status'
         self.sort_desc = False
         self.busy = False
+        self.mode = 'normal'
+        self._wrap_width = 0
 
+        self._init_geometry()
         self._style()
         self._build()
+        self._apply_mode(self.mode)
+        self.root.bind('<Configure>', self._on_resize)
         self.refresh()
+
+    # ============================================================ 窗口尺寸自适应
+    def _init_geometry(self):
+        """按屏幕大小选一个合适的初始窗口，并允许缩小到最小尺寸"""
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        # 小屏幕（如 1366x768）自动缩小初始窗口，避免一开始就超出屏幕
+        w = min(1400, max(860, sw - 120))
+        h = min(900, max(560, sh - 120))
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 3)
+        self.root.geometry(f'{w}x{h}+{x}+{y}')
+        self.root.minsize(860, 560)
+        self.mode = self._pick_mode(w, h)
+
+    @staticmethod
+    def _pick_mode(width, height):
+        if width >= 1200 and height >= 720:
+            return 'normal'
+        return 'compact'
+
+    def _on_resize(self, event):
+        if event.widget is not self.root:
+            return
+        mode = self._pick_mode(event.width, event.height)
+        if mode != self.mode:
+            self.mode = mode
+            self._apply_mode(mode)
+        # 原名标签过长时自动换行，避免把编辑区撑宽
+        pad_x = LAYOUTS[self.mode]['pad_x']
+        wrap = max(200, event.width - 2 * pad_x - 220)
+        if wrap != self._wrap_width:
+            self._wrap_width = wrap
+            self.lbl_origin.configure(wraplength=wrap)
+
+    def _apply_mode(self, mode):
+        cfg = LAYOUTS[mode]
+        st = self.style
+
+        # 字体大小
+        st.configure('.', font=('Microsoft YaHei UI', cfg['base_font']))
+        st.configure('Title.TLabel', font=(
+            'Microsoft YaHei UI', cfg['title_font'], 'bold'))
+        st.configure('Subtitle.TLabel', font=(
+            'Microsoft YaHei UI', cfg['subtitle_font']))
+        st.configure('StatNum.TLabel', font=(
+            'Microsoft YaHei UI', cfg['stat_num_font'], 'bold'))
+        st.configure('StatLabel.TLabel', font=(
+            'Microsoft YaHei UI', cfg['stat_label_font']))
+        st.configure('TButton', font=(
+            'Microsoft YaHei UI', cfg['button_font']), padding=cfg['button_pad'])
+        st.configure('Primary.TButton', font=(
+            'Microsoft YaHei UI', cfg['primary_font'], 'bold'),
+            padding=cfg['primary_pad'])
+        st.configure('Treeview', rowheight=cfg['row_height'])
+        st.configure('Treeview.Heading', font=(
+            'Microsoft YaHei UI', cfg['head_font'], 'bold'),
+            padding=cfg['head_pad'])
+        st.configure('TEntry', padding=cfg['entry_pad'])
+        st.configure('TCombobox', padding=cfg['combo_pad'])
+
+        # 各区域留白
+        self.header.configure(padding=cfg['header_pad'])
+        self.stats.configure(padding=cfg['stats_pad'])
+        self.toolbar.configure(padding=cfg['toolbar_pad'])
+        self.table_frame.configure(padding=cfg['table_pad'])
+        self.edit_frame.configure(padding=cfg['edit_frame_pad'])
+        self.edit_card.configure(padding=cfg['edit_card_pad'])
+        self.bottom.configure(padding=cfg['bottom_pad'])
+        for card in self.stat_card_frames:
+            card.configure(padding=cfg['stat_card_pad'])
+
+        # 控件尺寸
+        self.search_entry.configure(width=cfg['search_width'])
+        self.cb_status.configure(width=cfg['combo_width'])
+        self.cb_kind.configure(width=cfg['combo_width'])
+        self.prog.configure(length=cfg['prog_len'])
+        self.tree.column('status', width=cfg['col_status'])
+        self.tree.column('kind', width=cfg['col_kind'])
+
+        # 窗口尺寸变化时，原名标签的可用宽度也跟着变
+        if self._wrap_width == 0:
+            self._wrap_width = max(
+                200, self.root.winfo_width() - 2 * cfg['pad_x'] - 220)
+        self.lbl_origin.configure(wraplength=self._wrap_width)
 
     # ============================================================ 样式
     def _style(self):
         st = ttk.Style()
+        self.style = st
         try:
             st.theme_use('clam')
         except Exception:
@@ -128,99 +260,114 @@ class App:
     # ============================================================ 布局
     def _build(self):
         # ---------- 顶部标题区 ----------
-        header = ttk.Frame(self.root, padding=(48, 40, 48, 24))
-        header.pack(fill='x')
+        self.header = ttk.Frame(self.root)
+        self.header.pack(fill='x')
 
-        ttk.Label(header, text='Epic 库中文化工具',
+        ttk.Label(self.header, text='Epic 库中文化工具',
                   style='Title.TLabel').pack(anchor='w')
-        ttk.Label(header, text='把 Epic 游戏库里的英文名换成中文',
-                  style='Subtitle.TLabel').pack(anchor='w', pady=(12, 0))
+        ttk.Label(self.header, text='把 Epic 游戏库里的英文名换成中文',
+                  style='Subtitle.TLabel').pack(anchor='w', pady=(6, 0))
 
         # ---------- 统计卡片 ----------
-        stats = ttk.Frame(self.root, padding=(48, 0, 48, 32))
-        stats.pack(fill='x')
+        self.stats = ttk.Frame(self.root)
+        self.stats.pack(fill='x')
 
         self.stat_cards = {}
-        for key, label, color in [
-            ('total', '库内条目', C['text']),
-            ('zh', '已汉化', C['success']),
-            ('mixed', '中英混写', C['warning']),
-            ('en', '纯英文', C['danger'])
-        ]:
-            card = ttk.Frame(stats, style='TFrame')
-            card.pack(side='left', fill='x', expand=True, padx=(0, 20))
-
-            inner = ttk.Frame(card, style='TFrame', padding=(32, 28))
-            inner.pack(fill='both', expand=True)
+        self.stat_card_frames = []
+        stat_items = [
+            ('total', '库内条目'),
+            ('zh', '已汉化'),
+            ('mixed', '中英混写'),
+            ('en', '纯英文'),
+        ]
+        for i, (key, label) in enumerate(stat_items):
+            # 四张卡片等宽排列，窗口缩小时一起收窄
+            self.stats.columnconfigure(i, weight=1, uniform='stat')
+            card = ttk.Frame(self.stats, style='TFrame')
+            card.grid(row=0, column=i, sticky='nsew',
+                      padx=(0, 16 if i < len(stat_items) - 1 else 0))
+            self.stat_card_frames.append(card)
 
             v = tk.StringVar(value='-')
             self.stat_cards[key] = v
-            ttk.Label(inner, textvariable=v,
+            ttk.Label(card, textvariable=v,
                       style='StatNum.TLabel').pack(anchor='w')
-            ttk.Label(inner, text=label,
-                      style='StatLabel.TLabel').pack(anchor='w', pady=(12, 0))
+            ttk.Label(card, text=label,
+                      style='StatLabel.TLabel').pack(anchor='w', pady=(6, 0))
 
-        # ---------- 工具栏 ----------
-        toolbar = ttk.Frame(self.root, padding=(48, 0, 48, 20))
-        toolbar.pack(fill='x')
+        # ---------- 工具栏（用 grid 排列，搜索框和空白列可伸缩） ----------
+        self.toolbar = ttk.Frame(self.root)
+        self.toolbar.pack(fill='x')
 
-        # 搜索框
-        search_frame = ttk.Frame(toolbar)
-        search_frame.pack(side='left', fill='x', expand=True, padx=(0, 24))
+        search_frame = ttk.Frame(self.toolbar)
+        search_frame.grid(row=0, column=0, sticky='we', padx=(0, 12))
 
         ttk.Label(search_frame, text='🔍', style='Sub.TLabel').pack(side='left')
         self.q = tk.StringVar()
         self.q.trace_add('write', lambda *a: self.apply_filter())
-        ttk.Entry(search_frame, textvariable=self.q, width=35).pack(
-            side='left', fill='x', expand=True, padx=(12, 0))
+        self.search_entry = ttk.Entry(search_frame, textvariable=self.q,
+                                      width=28)
+        self.search_entry.pack(side='left', fill='x', expand=True,
+                               padx=(8, 0))
 
         # 筛选
-        ttk.Label(toolbar, text='状态', style='Sub.TLabel').pack(side='left')
+        ttk.Label(self.toolbar, text='状态', style='Sub.TLabel').grid(
+            row=0, column=1, sticky='w', padx=(0, 8))
         self.flt = tk.StringVar(value='全部')
-        cb = ttk.Combobox(toolbar, textvariable=self.flt, width=12,
-                          state='readonly',
-                          values=['全部', '未汉化', '纯英文', '中英混写', '已汉化'])
-        cb.pack(side='left', padx=(12, 24))
-        cb.bind('<<ComboboxSelected>>', lambda e: self.apply_filter())
+        self.cb_status = ttk.Combobox(
+            self.toolbar, textvariable=self.flt, width=12, state='readonly',
+            values=['全部', '未汉化', '纯英文', '中英混写', '已汉化'])
+        self.cb_status.grid(row=0, column=2, sticky='w', padx=(0, 14))
+        self.cb_status.bind('<<ComboboxSelected>>',
+                            lambda e: self.apply_filter())
 
-        ttk.Label(toolbar, text='类型', style='Sub.TLabel').pack(side='left')
+        ttk.Label(self.toolbar, text='类型', style='Sub.TLabel').grid(
+            row=0, column=3, sticky='w', padx=(0, 8))
         self.kf = tk.StringVar(value='全部类型')
-        kb = ttk.Combobox(toolbar, textvariable=self.kf, width=12,
-                          state='readonly',
-                          values=['全部类型', '游戏', 'DLC', '附加内容', '引擎'])
-        kb.pack(side='left', padx=(12, 24))
-        kb.bind('<<ComboboxSelected>>', lambda e: self.apply_filter())
+        self.cb_kind = ttk.Combobox(
+            self.toolbar, textvariable=self.kf, width=12, state='readonly',
+            values=['全部类型', '游戏', 'DLC', '附加内容', '引擎'])
+        self.cb_kind.grid(row=0, column=4, sticky='w', padx=(0, 14))
+        self.cb_kind.bind('<<ComboboxSelected>>',
+                          lambda e: self.apply_filter())
 
-        self.count = ttk.Label(toolbar, text='', style='Sub.TLabel')
-        self.count.pack(side='left')
+        self.count = ttk.Label(self.toolbar, text='', style='Sub.TLabel')
+        self.count.grid(row=0, column=5, sticky='w', padx=(0, 12))
 
         # 右侧按钮
-        ttk.Button(toolbar, text='刷新', style='Ghost.TButton',
-                   command=self.refresh).pack(side='right', padx=(0, 12))
-        ttk.Button(toolbar, text='导出清单', style='Ghost.TButton',
-                   command=self.export_list).pack(side='right')
+        ttk.Button(self.toolbar, text='导出清单', style='Ghost.TButton',
+                   command=self.export_list).grid(row=0, column=6,
+                                                  padx=(0, 8))
+        ttk.Button(self.toolbar, text='刷新', style='Ghost.TButton',
+                   command=self.refresh).grid(row=0, column=7)
+
+        self.toolbar.columnconfigure(0, weight=3)
+        self.toolbar.columnconfigure(5, weight=1)
 
         # ---------- 表格区 ----------
-        table_frame = ttk.Frame(self.root, padding=(48, 0, 48, 24))
-        table_frame.pack(fill='both', expand=True)
+        self.table_frame = ttk.Frame(self.root)
+        self.table_frame.pack(fill='both', expand=True)
 
         cols = ('status', 'kind', 'title', 'zh')
-        self.tree = ttk.Treeview(table_frame, columns=cols, show='headings',
-                                 selectmode='browse')
-        for c, text, w, anchor, stretch in (
-                ('status', '状态', 110, 'center', False),
-                ('kind', '类型', 100, 'center', False),
-                ('title', '当前名称', 480, 'w', True),
-                ('zh', '中文名', 380, 'w', True)):
+        # height 设小一点，让表格只占“请求高度”，剩余空间由 expand 填满，
+        # 窗口变矮时先压缩表格，不会把下面的按钮挤出去。
+        self.tree = ttk.Treeview(self.table_frame, columns=cols,
+                                 show='headings', selectmode='browse',
+                                 height=2)
+        for c, text, w, anchor, stretch, minw in (
+                ('status', '状态', 110, 'center', False, 60),
+                ('kind', '类型', 100, 'center', False, 60),
+                ('title', '当前名称', 480, 'w', True, 120),
+                ('zh', '中文名', 380, 'w', True, 120)):
             self.tree.heading(c, text=text,
                               command=lambda cc=c: self.sort_by(cc))
-            self.tree.column(c, width=w, anchor=anchor, minwidth=100,
+            self.tree.column(c, width=w, anchor=anchor, minwidth=minw,
                              stretch=stretch)
         self.tree.tag_configure('zh', background=C['tag_zh'])
         self.tree.tag_configure('mixed', background=C['tag_mixed'])
         self.tree.tag_configure('en', background=C['tag_en'])
 
-        vs = ttk.Scrollbar(table_frame, orient='vertical',
+        vs = ttk.Scrollbar(self.table_frame, orient='vertical',
                            command=self.tree.yview)
         self.tree.configure(yscrollcommand=vs.set)
         self.tree.pack(side='left', fill='both', expand=True)
@@ -231,54 +378,57 @@ class App:
         self.tree.bind('<<TreeviewSelect>>', lambda e: self.on_select())
 
         # ---------- 编辑区 ----------
-        edit_frame = ttk.Frame(self.root, padding=(48, 0, 48, 24))
-        edit_frame.pack(fill='x')
+        self.edit_frame = ttk.Frame(self.root)
+        self.edit_frame.pack(fill='x')
 
-        edit_card = ttk.Frame(edit_frame, style='TFrame', padding=(36, 32))
-        edit_card.pack(fill='x')
+        self.edit_card = ttk.Frame(self.edit_frame, style='TFrame')
+        self.edit_card.pack(fill='x')
 
         # 原名行
-        ttk.Label(edit_card, text='原名', style='Sub.TLabel').grid(
+        ttk.Label(self.edit_card, text='原名', style='Sub.TLabel').grid(
             row=0, column=0, sticky='w')
-        self.lbl_origin = ttk.Label(edit_card, text='（在上方选中一条）',
-                                    style='TLabel')
+        self.lbl_origin = ttk.Label(self.edit_card,
+                                    text='（在上方选中一条）', style='TLabel')
         self.lbl_origin.grid(row=0, column=1, columnspan=3, sticky='w',
-                             padx=(24, 0))
+                             padx=(12, 0))
 
         # 中文名行
-        ttk.Label(edit_card, text='中文名', style='Sub.TLabel').grid(
-            row=1, column=0, sticky='w', pady=(20, 0))
+        ttk.Label(self.edit_card, text='中文名', style='Sub.TLabel').grid(
+            row=1, column=0, sticky='w', pady=(10, 0))
         self.zh = tk.StringVar()
-        self.ent = ttk.Entry(edit_card, textvariable=self.zh)
-        self.ent.grid(row=1, column=1, sticky='we', padx=(24, 20),
-                      pady=(20, 0))
+        self.ent = ttk.Entry(self.edit_card, textvariable=self.zh)
+        self.ent.grid(row=1, column=1, sticky='we', padx=(12, 12),
+                      pady=(10, 0))
         self.ent.bind('<Return>', lambda e: self.save_one())
 
-        ttk.Button(edit_card, text='保存', style='Primary.TButton',
+        ttk.Button(self.edit_card, text='保存', style='Primary.TButton',
                    command=self.save_one).grid(row=1, column=2,
-                                               pady=(20, 0), padx=(0, 12))
-        ttk.Button(edit_card, text='恢复原名', style='Ghost.TButton',
+                                               pady=(10, 0), padx=(0, 10))
+        ttk.Button(self.edit_card, text='恢复原名', style='Ghost.TButton',
                    command=self.revert_one).grid(row=1, column=3,
-                                                 pady=(20, 0))
-        edit_card.columnconfigure(1, weight=1)
+                                                 pady=(10, 0))
+        self.edit_card.columnconfigure(1, weight=1)
 
         # ---------- 底栏 ----------
-        bottom = ttk.Frame(self.root, padding=(48, 0, 48, 36))
-        bottom.pack(fill='x')
+        self.bottom = ttk.Frame(self.root)
+        self.bottom.pack(fill='x')
 
-        self.msg = ttk.Label(bottom, text='就绪', style='Sub.TLabel')
-        self.msg.pack(side='left')
+        self.msg = ttk.Label(self.bottom, text='就绪', style='Sub.TLabel')
+        self.prog = ttk.Progressbar(self.bottom, mode='determinate',
+                                    length=200)
 
-        self.prog = ttk.Progressbar(bottom, mode='determinate', length=200)
-        self.prog.pack(side='right', padx=(0, 24))
-
-        ttk.Button(bottom, text='还原备份', style='Ghost.TButton',
-                   command=self.restore).pack(side='right', padx=(0, 12))
-        ttk.Button(bottom, text='仅写入（不启动）', style='Ghost.TButton',
-                   command=lambda: self.apply_all(launch=False)).pack(
-                       side='right', padx=(0, 12))
-        ttk.Button(bottom, text='一键汉化并重启 Epic', style='Primary.TButton',
+        # 先 pack 右侧按钮，保证窗口缩小时优先保留按钮，状态文字可被压缩
+        ttk.Button(self.bottom, text='一键汉化并重启 Epic',
+                   style='Primary.TButton',
                    command=self.apply_all).pack(side='right')
+        ttk.Button(self.bottom, text='仅写入（不启动）',
+                   style='Ghost.TButton',
+                   command=lambda: self.apply_all(launch=False)).pack(
+                       side='right', padx=(0, 10))
+        ttk.Button(self.bottom, text='还原备份', style='Ghost.TButton',
+                   command=self.restore).pack(side='right', padx=(0, 10))
+        self.prog.pack(side='right', padx=(0, 16))
+        self.msg.pack(side='left', fill='x', expand=True)
 
     # ============================================================ 数据
     def say(self, text):
