@@ -298,13 +298,28 @@ class App:
 
     def _after_read(self, rows, table):
         self.rows = []
+        # 已写入缓存的条目在界面里显示的是中文标题，但词表仍以英文原名为键；
+        # 反向映射出英文键，保证编辑/还原手动译名时能命中同一词条。
+        rev = {}
+        for en, zh in table.items():
+            if zh:
+                rev.setdefault(zh, en)
         for r in rows:
             t = r['title']
+            source = r.get('source') or (t if t in table else rev.get(t))
+            if source is None:
+                lt = r.get('libTitle', '')
+                source = lt if lt in table else (rev.get(lt) or t)
+            zh = table.get(source, '')
+            if not zh and core.has_cn(t):
+                # 官方中文标题（无法反查英文键）直接显示当前中文名
+                zh = t
             self.rows.append({
                 'key': r.get('key', ''),
                 'title': t,
+                'source': source,
                 'status': core.status_of(t),
-                'zh': table.get(t, ''),
+                'zh': zh,
                 'kind': r.get('kind', 'game'),
             })
         self.apply_filter()
@@ -394,11 +409,12 @@ class App:
         if val == r['title']:
             messagebox.showwarning('提示', '中文名和原名相同，无需保存')
             return
+        source = r.get('source') or r['title']
         ut = core.load_user_table()
-        ut[r['title']] = val
+        ut[source] = val
         core.save_user_table(ut)
         r['zh'] = val
-        self.say(f'已保存：{r["title"]}  →  {val}')
+        self.say(f'已保存：{source}  →  {val}')
         self.apply_filter()
 
     def revert_one(self):
@@ -406,14 +422,15 @@ class App:
         if not sel:
             return
         r = self.filtered[int(sel[0])]
+        source = r.get('source') or r['title']
         ut = core.load_user_table()
-        if r['title'] not in ut:
+        if source not in ut:
             messagebox.showinfo('提示', '这一条没有手动改过')
             return
-        del ut[r['title']]
+        del ut[source]
         core.save_user_table(ut)
-        r['zh'] = core.load_base_table().get(r['title'], '')
-        self.say(f'已恢复：{r["title"]}')
+        r['zh'] = core.load_base_table().get(source, '')
+        self.say(f'已恢复：{source}')
         self.apply_filter()
 
     # ============================================================ 应用

@@ -16,15 +16,23 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+# 源码运行时项目根目录是 src 的上一级；
+# PyInstaller(on edir) 运行时资源/配置/备份应位于 exe 同级目录，
+# 而不是 _internal 目录。
+if getattr(sys, 'frozen', False):
+    ROOT = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    ROOT = os.path.dirname(HERE)
 
 BASE = os.path.expandvars(r'%LOCALAPPDATA%\com.epicgames.eglv2\cache\prod')
 CATALOG = os.path.join(BASE, 'catalog-cache.json')
 ACCOUNT_DIR = os.path.join(BASE, 'account')
 USER_NAMES = os.path.join(ROOT, 'user_names.json')
 BACKUP_ROOT = os.path.join(ROOT, 'backups')
+SOURCE_MAP = os.path.join(ROOT, 'source_map.json')
 
 # 这些英文词在中文语境里是通用的，不算"没翻译"
 ALLOW_EN = {
@@ -59,10 +67,9 @@ def epic_running():
         return False
 
 
-def close_epic(wait=6):
-    subprocess.run(['taskkill', '/F', '/IM', 'EpicGamesLauncher.exe'],
-                   capture_output=True)
-    subprocess.run(['taskkill', '/F', '/IM', 'msedgewebview2.exe'],
+def close_epic(wait=8):
+    """只结束 Epic 自己的进程树，不再误杀其它程序的 WebView2 进程。"""
+    subprocess.run(['taskkill', '/F', '/T', '/IM', 'EpicGamesLauncher.exe'],
                    capture_output=True)
     import time
     for _ in range(wait * 2):
@@ -169,6 +176,34 @@ def full_table():
     return t
 
 
+def _pair_key(pair, scope=''):
+    if not pair:
+        return ''
+    return '%s|%s|%s' % (scope, pair[0], pair[1])
+
+
+def load_source_map():
+    """缓存条目 (namespace, id) -> 原始英文标题。
+
+    缓存一旦写成中文，Epic 之后返回/保存的 title 都是中文；
+    只有记住英文原名，用户再次修改手动译名时才能命中同一词条。
+    """
+    if os.path.exists(SOURCE_MAP):
+        try:
+            with open(SOURCE_MAP, encoding='utf-8') as fp:
+                return json.load(fp)
+        except Exception:
+            return {}
+    return {}
+
+
+def save_source_map(d):
+    tmp = SOURCE_MAP + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fp:
+        json.dump(d, fp, ensure_ascii=False, indent=1)
+    os.replace(tmp, SOURCE_MAP)
+
+
 # ------------------------------------------------------------ 读取
 
 def read_catalog():
@@ -206,6 +241,13 @@ def read_all():
 
     rows = []
     seen = set()
+    sources = load_source_map()
+    known_sources = set(sources.values())
+    table = full_table()
+    rev = {}
+    for en, zh in table.items():
+        if zh:
+            rev.setdefault(zh, en)
     try:
         d = json.load(open(lib, encoding='utf-8'))
     except Exception:
@@ -219,14 +261,30 @@ def read_all():
 
         # Epic 显示的是 catalog 标题；没有则退回 library 标题
         title = cat['title'] if cat else lib_title
-        if not title or title in seen:
+        # 用 (namespace, itemId) 去重，而不是用标题：
+        # 不同游戏译成中文后可能同名，按标题去重会把它们吞掉。
+        uniq = (a.get('namespaceId'), a.get('itemId'))
+        if uniq == (None, None):
+            uniq = it.get('relationshipId')
+        if not title or uniq in seen:
             continue
-        seen.add(title)
+        seen.add(uniq)
+        cat_title = cat['title'] if cat else None
+        source = (sources.get(_pair_key(pair, 'c'))
+                  or sources.get(_pair_key(pair, 'l'))
+                  or (cat_title if cat_title in table else None)
+                  or rev.get(cat_title)
+                  or (title if title in table else None)
+                  or rev.get(title)
+                  or (lib_title if lib_title in table else None)
+                  or title)
 
         rows.append({
             'key': it.get('relationshipId') or '',
+            'pair': pair,
             'title': title,
             'libTitle': lib_title,
+            'source': source,
             'kind': cat['kind'] if cat else kind_by_title(title),
             'owned': it.get('owned', True),
         })
@@ -239,7 +297,7 @@ def _write_json(path, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as fp:
         json.dump(data, fp, ensure_ascii=False)
-    shutil.move(tmp, path)
+    os.replace(tmp, path)
 
 
 def apply_to_cache(table=None, progress=None):
@@ -255,6 +313,18 @@ def apply_to_cache(table=None, progress=None):
 
     n = 0
     missed = []
+    sources = load_source_map()
+    changed_sources = False
+    protected = set()
+
+    def original_title(pair, title, scope):
+        """推断条目的英文原名；已是中文且无法反查时返回 None。"""
+        if title in table:
+            return title
+        key = _pair_key(pair, scope)
+        if key and sources.get(key) in table:
+            return sources[key]
+        return None
 
     if os.path.exists(CATALOG):
         d = json.load(open(CATALOG, encoding='utf-8'))
@@ -266,11 +336,26 @@ def apply_to_cache(table=None, progress=None):
             t = it.get('title')
             if not t:
                 continue
-            zh = table.get(t)
+            pair = (it.get('namespace'), it.get('id'))
+            en = original_title(pair, t, 'c')
+            if en is None:
+                # 已是中文（官方译名或历史写入）且无法反查，保留不动；
+                # 同一条目的 library 记录也不再用内置词表覆盖。
+                if has_cn(t):
+                    protected.add(pair)
+                elif status_of(t) != 'zh':
+                    missed.append(t)
+                continue
+            zh = table.get(en) if en else None
+            if en:
+                key = _pair_key(pair, 'c')
+                if key and sources.get(key) != en:
+                    sources[key] = en
+                    changed_sources = True
             if zh and zh != t:
                 it['title'] = zh
                 n += 1
-            elif status_of(t) != 'zh':
+            elif not zh and status_of(t) != 'zh':
                 missed.append(t)
         _write_json(CATALOG, d)
         if progress:
@@ -280,13 +365,28 @@ def apply_to_cache(table=None, progress=None):
         d = json.load(open(lib, encoding='utf-8'))
         for it in d.get('items', []):
             t = it.get('title')
-            zh = table.get(t) if t else None
+            if not t:
+                continue
+            a = it.get('appId') or {}
+            pair = (a.get('namespaceId'), a.get('itemId'))
+            if pair in protected:
+                continue
+            en = original_title(pair, t, 'l')
+            zh = table.get(en) if en else None
+            if en:
+                key = _pair_key(pair, 'l')
+                if key and sources.get(key) != en:
+                    sources[key] = en
+                    changed_sources = True
             if zh and zh != t:
                 it['title'] = zh
                 n += 1
         _write_json(lib, d)
         if progress:
             progress(2, 2)
+
+    if changed_sources:
+        save_source_map(sources)
 
     return n, sorted(set(missed)), bkdir
 
@@ -295,6 +395,12 @@ def backup_current():
     """备份当前两个缓存文件到 backups/ 目录，返回备份目录"""
     import time
     bkdir = os.path.join(BACKUP_ROOT, time.strftime('%Y%m%d_%H%M%S'))
+    # 同一秒内连续写入时不能复用/覆盖已有备份，否则会把已汉化的缓存当成"原始备份"
+    if os.path.exists(bkdir):
+        i = 1
+        while os.path.exists(f'{bkdir}_{i}'):
+            i += 1
+        bkdir = f'{bkdir}_{i}'
     os.makedirs(bkdir, exist_ok=True)
     for p in (CATALOG, find_library_cache()):
         if p and os.path.exists(p):

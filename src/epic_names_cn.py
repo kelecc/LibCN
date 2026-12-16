@@ -283,17 +283,10 @@ EPIC_CN = {
     "《Wildcat Gun Machine》": "野猫机枪",
     "《art of rally》 Standard Edition": "拉力艺术 标准版",
 
-    # ---- 中英混写修正（去掉残留英文，统一为纯中文）----
-    "F1®车队经理2024": "F1 车队经理 2024",
-    "KARDS：二战卡牌游戏": "KARDS：二战卡牌",
-    "《割草模拟器》/ Lawn Mowing Simulator": "割草模拟器",
-    "Melvor Idle 梅尔沃放置": "梅尔沃放置",
-    "植物精灵 (Botanicula)": "植物精灵",
-    "上古卷轴 OL": "上古卷轴 线上版",
-    "虎视眈眈 (Out of Sight)": "虎视眈眈",
-    "无尽地牢：Apogee": "无尽地牢：巅峰版",
-    "《Battlefield 4™》高级版": "战地风云 4 高级版",
-    "土豆兄弟(Brotato)": "土豆兄弟",
+    # ---- 中英混写修正：只作展示用，不能作为词表键 ----
+    # 这些是 Epic 国区返回的官方中文标题；若把它们当键，会把已汉化的标题
+    # 二次改写（如 "上古卷轴 OL" -> "上古卷轴 线上版"），且再次运行时
+    # 结果不稳定。键必须是英文原名，保留在 DISPLAY_FIX 供参考即可。
 
 
     # ---- 热门游戏补充（popular_names.py 合并）----
@@ -1594,4 +1587,19 @@ EPIC_CN = {
     "Zombie Army Trilogy": "僵尸部队三部曲",
     "iRacing": "iRacing",
     "rFactor 2": "rFactor 2",
+}
+
+# 仅用于展示修正的对照（键为官方中文标题，值为更通顺的中文写法）。
+# 不参与写入，避免把中文标题反复改写成不同结果。
+DISPLAY_FIX = {
+    "F1®车队经理2024": "F1 车队经理 2024",
+    "KARDS：二战卡牌游戏": "KARDS：二战卡牌",
+    "《割草模拟器》/ Lawn Mowing Simulator": "割草模拟器",
+    "Melvor Idle 梅尔沃放置": "梅尔沃放置",
+    "植物精灵 (Botanicula)": "植物精灵",
+    "上古卷轴 OL": "上古卷轴 线上版",
+    "虎视眈眈 (Out of Sight)": "虎视眈眈",
+    "无尽地牢：Apogee": "无尽地牢：巅峰版",
+    "《Battlefield 4™》高级版": "战地风云 4 高级版",
+    "土豆兄弟(Brotato)": "土豆兄弟",
 }

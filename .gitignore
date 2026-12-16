@@ -48,6 +48,7 @@ desktop.ini
 backups/
 *.backup
 user_names.json
+source_map.json
 *.log
 
 # Temporary files

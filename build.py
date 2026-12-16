@@ -14,10 +14,18 @@ import os
 import sys
 import subprocess
 import shutil
+import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
+
+# Windows 控制台/管道默认编码可能不是 UTF-8，避免打包脚本自身因 emoji 报错
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
 
 print("=" * 60)
 print("Epic 库中文化工具 - 打包脚本")
@@ -36,6 +44,13 @@ except ImportError:
 
 print()
 print("清理旧文件...")
+# 用户备份存放在 dist/epic-cn/backups，重新打包前先保存，避免被清理掉
+backup_hold = None
+old_backups = os.path.join("dist", "epic-cn", "backups")
+if os.path.isdir(old_backups):
+    backup_hold = tempfile.mkdtemp(prefix="epiccn_backups_")
+    shutil.copytree(old_backups, os.path.join(backup_hold, "backups"))
+    print(f"已暂存 {len(os.listdir(old_backups))} 个备份目录")
 for d in ["build", "dist"]:
     if os.path.exists(d):
         shutil.rmtree(d)
@@ -73,15 +88,24 @@ cmd = [
 
 result = subprocess.run(cmd, capture_output=True, text=True)
 
+def restore_backups():
+    """把暂存的用户备份放回 dist（打包失败也要还原）"""
+    if backup_hold:
+        shutil.copytree(os.path.join(backup_hold, "backups"),
+                        os.path.join("dist", "epic-cn", "backups"),
+                        dirs_exist_ok=True)
+        shutil.rmtree(backup_hold)
+
 if result.returncode != 0:
     print("✗ 打包失败")
     print("STDOUT:", result.stdout[-500:] if result.stdout else "")
     print("STDERR:", result.stderr[-500:] if result.stderr else "")
+    restore_backups()
     sys.exit(1)
 
 # 复制 README 和 LICENSE 到输出目录
 dist_dir = os.path.join("dist", "epic-cn")
-for f in ["README.md", "LICENSE"]:
+for f in ["README.md", "LICENSE", "user_names.json", "source_map.json"]:
     src = os.path.join(HERE, f)
     if os.path.exists(src):
         shutil.copy2(src, os.path.join(dist_dir, f))
@@ -93,10 +117,17 @@ print()
 print(f"正在创建 {zip_name}...")
 with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
     for root, dirs, files in os.walk(dist_dir):
+        dirs[:] = [d for d in dirs if d != 'backups']
         for f in files:
+            # 原名映射是本机缓存状态，不随分发包给其他用户
+            if f == 'source_map.json':
+                continue
             full = os.path.join(root, f)
             arcname = os.path.relpath(full, "dist")
             zf.write(full, arcname)
+
+# 还原用户备份（不放进 zip 分发包）
+restore_backups()
 
 size_mb = os.path.getsize(zip_path) / (1024 * 1024)
 print()
