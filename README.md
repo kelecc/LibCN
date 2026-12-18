@@ -1,7 +1,7 @@
 # LibCN 库译
 
 以 **Steam** 为主、同时支持 **Epic** 的游戏库中文名管理工具：把游戏库里的英文名换成中文，两个平台共用一个工具和一份词表，支持手动编辑、批量汉化、备份还原。
-
+## Steam和Epic客户端更新同步会覆盖掉已汉化的文件，没招，只能再次点击一键汉化再汉化一次！
 ![GitHub release](https://img.shields.io/github/v/release/kelecc/LibCN)
 ![GitHub stars](https://img.shields.io/github/stars/kelecc/LibCN?style=social)
 ![GitHub downloads](https://img.shields.io/github/downloads/kelecc/LibCN/total)
