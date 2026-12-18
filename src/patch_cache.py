@@ -38,19 +38,13 @@ def main():
         print(f'已写入 {n} 项，备份 -> {bk}')
     else:
         # 只读预览：在内存中统计可改写数量，不触碰任何缓存文件
-        table = core.full_table()
-        sources = core.load_source_map()
-        rev = {}
-        for en, zh in table.items():
-            if zh:
-                rev.setdefault(zh, en)
+        lookup = core.Lookup('epic')
         rows = core.read_all()
         n = 0
         missed = []
         for r in rows:
             t = r['title']
-            en = sources.get(core._pair_key(tuple(r.get('pair') or ()), 'c')) or rev.get(t)
-            zh = table.get(en) if en else None
+            zh = lookup.zh(r.get('source') or t) or lookup.zh(t)
             if zh and zh != t:
                 n += 1
             elif core.status_of(t) != 'zh':

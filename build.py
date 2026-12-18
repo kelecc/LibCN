@@ -97,6 +97,8 @@ cmd = [
     "--hidden-import", "tkinter.filedialog",
     "--hidden-import", "epiccn_core",
     "--hidden-import", "epiccn_update",
+    "--hidden-import", "steam_store",
+    "--hidden-import", "name_aliases",
     "--hidden-import", "epic_names_cn",
     "--hidden-import", "popular_names",
     # customtkinter 里可选导入的 PIL 用不到，顺带排除被它牵连进来的大包，控制体积

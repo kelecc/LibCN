@@ -1,0 +1,340 @@
+# -*- coding: utf-8 -*-
+"""
+Steam 库中文化 —— 核心层（只处理已安装游戏）
+
+每个已安装游戏在 steamapps/appmanifest_<appid>.acf 里有 "name" 字段，
+Steam 库界面显示的名字就来自这里。本模块只替换这一个字段，写入前全程备份。
+未安装游戏的 appinfo.vdf 是二进制缓存，风险高，暂不处理。
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import epiccn_core as core
+
+ROOT = core.ROOT
+BACKUP_ROOT = os.path.join(ROOT, 'backups_steam')
+SOURCES_FILE = os.path.join(ROOT, 'steam_sources.json')
+
+
+# ------------------------------------------------------------ 定位 Steam 与库目录
+
+def find_steam_dir():
+    """找 Steam 安装目录：注册表优先，其次默认安装路径；找不到返回 None"""
+    cands = []
+    try:
+        import winreg
+        for root, key in (
+                (winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam'),
+                (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\Valve\Steam'),
+                (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Valve\Steam')):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    for val in ('SteamPath', 'InstallPath'):
+                        try:
+                            p, _ = winreg.QueryValueEx(k, val)
+                            if p:
+                                cands.append(str(p))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+    except Exception:
+        pass
+    for env in ('ProgramFiles(x86)', 'ProgramFiles'):
+        base = os.environ.get(env)
+        if base:
+            cands.append(os.path.join(base, 'Steam'))
+    for p in cands:
+        p = os.path.normpath(p.replace('/', '\\'))
+        if (os.path.isfile(os.path.join(p, 'steam.exe'))
+                or os.path.isdir(os.path.join(p, 'steamapps'))):
+            return p
+    return None
+
+
+def find_steamapps_dirs(steam_dir=None):
+    """返回所有库的 steamapps 目录（主目录 + libraryfolders.vdf 里的其它盘）"""
+    if not steam_dir:
+        steam_dir = find_steam_dir()
+    if not steam_dir:
+        return []
+    out = []
+    main = os.path.join(steam_dir, 'steamapps')
+    if os.path.isdir(main):
+        out.append(main)
+    vdf = os.path.join(main, 'libraryfolders.vdf')
+    if os.path.isfile(vdf):
+        try:
+            text = open(vdf, encoding='utf-8', errors='replace').read()
+            paths = []
+            # 新版格式： "path"  "D:\\SteamLibrary"
+            paths += re.findall(r'"path"\s+"((?:[^"\\]|\\.)*)"', text)
+            # 老版格式： "1"     "D:\\SteamLibrary"
+            paths += re.findall(r'^\s*"\d+"\s+"((?:[^"\\]|\\.)*)"',
+                                text, re.M)
+            for raw in paths:
+                p = raw.replace('\\\\', '\\')
+                sa = os.path.join(p, 'steamapps')
+                if os.path.isdir(sa):
+                    out.append(sa)
+        except Exception:
+            pass
+    # 去重（忽略大小写与末尾斜杠）
+    seen, uniq = set(), []
+    for d in out:
+        k = os.path.normcase(os.path.normpath(d))
+        if k not in seen:
+            seen.add(k)
+            uniq.append(os.path.normpath(d))
+    return uniq
+
+
+def _field(text, name):
+    """读取 appmanifest 顶层的 "字段" "值" """
+    m = re.search(r'^\s*"%s"\s+"((?:[^"\\]|\\.)*)"' % re.escape(name),
+                  text, re.M)
+    if not m:
+        return ''
+    return m.group(1).replace('\\"', '"').replace('\\\\', '\\')
+
+
+def _read_manifests(steam_dir=None):
+    """读取所有 appmanifest 文件：[{appid, path, text, name}]"""
+    items = []
+    for sa in find_steamapps_dirs(steam_dir):
+        try:
+            files = os.listdir(sa)
+        except Exception:
+            continue
+        for fn in files:
+            m = re.match(r'appmanifest_(\d+)\.acf$', fn, re.I)
+            if not m:
+                continue
+            path = os.path.join(sa, fn)
+            try:
+                text = open(path, 'rb').read().decode('utf-8-sig')
+            except Exception:
+                continue
+            name = _field(text, 'name')
+            appid = _field(text, 'appid') or m.group(1)
+            if name:
+                items.append({'appid': appid, 'path': path,
+                              'text': text, 'name': name})
+    return items
+
+
+# ------------------------------------------------------------ 运行状态 / 启停
+
+def steam_running():
+    try:
+        out = subprocess.run(
+            ['tasklist', '/FI', 'IMAGENAME eq steam.exe'],
+            capture_output=True, text=True, encoding='gbk', errors='replace')
+        return 'steam.exe' in out.stdout.lower()
+    except Exception:
+        return False
+
+
+def close_steam(wait=10):
+    """强制关闭 Steam 客户端并等待退出"""
+    subprocess.run(['taskkill', '/F', '/T', '/IM', 'steam.exe'],
+                   capture_output=True)
+    for _ in range(wait * 2):
+        if not steam_running():
+            return True
+        time.sleep(0.5)
+    return not steam_running()
+
+
+def launch_steam():
+    d = find_steam_dir()
+    if not d:
+        return False
+    exe = os.path.join(d, 'steam.exe')
+    if not os.path.exists(exe):
+        return False
+    if getattr(sys, 'frozen', False):
+        # 与 Epic 一样：启动时去掉 PyInstaller 的 _internal PATH，避免子进程锁住运行库
+        internal = os.path.join(
+            os.path.dirname(os.path.abspath(sys.executable)), '_internal')
+        env = os.environ.copy()
+        parts = [p for p in env.get('PATH', '').split(os.pathsep)
+                 if not p or os.path.normcase(os.path.abspath(p))
+                 != os.path.normcase(os.path.abspath(internal))]
+        env['PATH'] = os.pathsep.join(parts)
+        subprocess.Popen([exe], env=env, cwd=d)
+        return True
+    os.startfile(exe)
+    return True
+
+
+# ------------------------------------------------------------ 原始英文名记录
+
+def load_sources():
+    if os.path.exists(SOURCES_FILE):
+        try:
+            d = json.load(open(SOURCES_FILE, encoding='utf-8'))
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def save_sources(d):
+    tmp = SOURCES_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fp:
+        json.dump(d, fp, ensure_ascii=False, indent=1)
+    os.replace(tmp, SOURCES_FILE)
+
+
+# ------------------------------------------------------------ 读取
+
+def read_all():
+    """返回已安装 Steam 游戏：[{key(appid), title, source, kind, ...}]"""
+    if not find_steam_dir():
+        return []
+    sources = load_sources()
+    rows = []
+    for it in _read_manifests():
+        name, appid = it['name'], it['appid']
+        # 清单里已经是中文（之前写入过）时，用记录下来的英文原名继续查词表
+        if core.has_cn(name):
+            source = sources.get(appid) or name
+        else:
+            source = name
+        rows.append({
+            'key': appid,
+            'title': name,
+            'source': source,
+            'libTitle': name,
+            'kind': 'game',
+            'path': it['path'],
+        })
+    return rows
+
+
+# ------------------------------------------------------------ 写入与备份
+
+def _vdf_escape(s):
+    return s.replace('\\', '\\\\').replace('"', '\\"')
+
+
+def _replace_name(text, new_name):
+    """只替换 appmanifest 顶层的第一个 "name" 字段"""
+    return re.sub(
+        r'(?m)^(\s*"name"\s+)"(?:[^"\\]|\\.)*"',
+        lambda m: m.group(1) + '"' + _vdf_escape(new_name) + '"',
+        text, count=1)
+
+
+def backup_current(items):
+    """备份所有 appmanifest 文件到 backups_steam/<时间>/，返回备份目录"""
+    bkdir = os.path.join(BACKUP_ROOT, time.strftime('%Y%m%d_%H%M%S'))
+    if os.path.exists(bkdir):
+        i = 1
+        while os.path.exists(f'{bkdir}_{i}'):
+            i += 1
+        bkdir = f'{bkdir}_{i}'
+    os.makedirs(bkdir, exist_ok=True)
+    info = {}
+    for it in items:
+        fn = os.path.basename(it['path'])
+        shutil.copy2(it['path'], os.path.join(bkdir, fn))
+        info[fn] = it['path']
+    with open(os.path.join(bkdir, 'backup_info.json'), 'w',
+              encoding='utf-8') as fp:
+        json.dump(info, fp, ensure_ascii=False, indent=1)
+    return bkdir
+
+
+def apply_to_manifests(lookup=None, progress=None):
+    """
+    把词表写进所有已安装游戏的 appmanifest。
+    返回 (改写数, 未匹配列表, 备份目录)
+    """
+    if lookup is None:
+        lookup = core.Lookup('steam')
+    if not find_steam_dir():
+        return 0, [], ''
+    items = _read_manifests()
+    if not items:
+        return 0, [], ''
+    bkdir = backup_current(items)
+
+    n = 0
+    missed = []
+    sources = load_sources()
+    changed_sources = False
+    total = len(items)
+    for i, it in enumerate(items):
+        name, appid = it['name'], it['appid']
+        if core.has_cn(name):
+            en = sources.get(appid) or name
+        else:
+            en = name
+        zh = lookup.zh(en)
+        if en and not core.has_cn(en) and sources.get(appid) != en:
+            sources[appid] = en
+            changed_sources = True
+        if zh and zh != name:
+            new_text = _replace_name(it['text'], zh)
+            if new_text and new_text != it['text']:
+                tmp = it['path'] + '.tmp'
+                with open(tmp, 'w', encoding='utf-8', newline='') as fp:
+                    fp.write(new_text)
+                os.replace(tmp, it['path'])
+                n += 1
+        elif not zh and core.status_of(name) != 'zh':
+            missed.append(name)
+        if progress:
+            progress(i + 1, total)
+    if changed_sources:
+        save_sources(sources)
+    return n, sorted(set(missed)), bkdir
+
+
+def list_backups():
+    if not os.path.isdir(BACKUP_ROOT):
+        return []
+    return sorted((os.path.join(BACKUP_ROOT, d)
+                   for d in os.listdir(BACKUP_ROOT)
+                   if os.path.isdir(os.path.join(BACKUP_ROOT, d))),
+                  reverse=True)
+
+
+def restore_backup(bkdir):
+    """从备份目录还原 appmanifest 文件"""
+    if steam_running():
+        return False, 'Steam 正在运行，请先退出'
+    info = {}
+    try:
+        p = os.path.join(bkdir, 'backup_info.json')
+        if os.path.exists(p):
+            info = json.load(open(p, encoding='utf-8'))
+    except Exception:
+        info = {}
+    n = 0
+    for fn in os.listdir(bkdir):
+        if fn == 'backup_info.json' or not fn.lower().endswith('.acf'):
+            continue
+        src = os.path.join(bkdir, fn)
+        target = info.get(fn)
+        if not target or not os.path.isdir(os.path.dirname(target)):
+            # 游戏库目录可能被移动过：按 appid 重新找当前位置
+            m = re.match(r'appmanifest_(\d+)\.acf$', fn, re.I)
+            target = None
+            if m:
+                for it in _read_manifests():
+                    if it['appid'] == m.group(1):
+                        target = it['path']
+                        break
+        if target:
+            shutil.copy2(src, target)
+            n += 1
+    return n > 0, f'已还原 {n} 个清单文件'

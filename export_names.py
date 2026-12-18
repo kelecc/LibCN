@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, 'src'))
 
 from epic_names_cn import EPIC_CN
 from popular_names import POPULAR, norm
+from name_aliases import ALIASES, OVERRIDES
 
 OUT = os.path.join(HERE, 'data', 'names.json')
 
@@ -37,13 +38,20 @@ def main():
         'version': datetime.date.today().isoformat(),
         'count': len(table),
         'names': dict(sorted(table.items(), key=lambda kv: kv[0].lower())),
+        # 跨平台英文名差异的别名（变体 -> 规范英文名）与平台专属译名覆盖
+        'aliases': dict(sorted(ALIASES.items(), key=lambda kv: kv[0].lower())),
+        'overrides': {
+            'epic': dict(OVERRIDES.get('epic') or {}),
+            'steam': dict(OVERRIDES.get('steam') or {}),
+        },
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, 'w', encoding='utf-8', newline='\n') as fp:
         json.dump(data, fp, ensure_ascii=False, separators=(',', ':'))
         fp.write('\n')
     size_kb = os.path.getsize(OUT) / 1024
-    print('已导出 %s：%d 条，%.1f KB' % (OUT, len(table), size_kb))
+    print('已导出 %s：%d 条，%d 条别名，%.1f KB'
+          % (OUT, len(table), len(data['aliases']), size_kb))
 
 
 if __name__ == '__main__':

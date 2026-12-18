@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 import epiccn_update
 
@@ -180,11 +181,161 @@ def load_remote_table():
 
 
 def full_table():
-    """合并词表：用户手动表 > 在线同步表 > 内置词表"""
+    """合并词表（原始英文名 -> 中文名）：用户手动表 > 在线同步表 > 内置词表"""
     t = load_base_table()
     t.update(load_remote_table())
     t.update(load_user_table())
     return t
+
+
+# ------------------------------------------------------------ 名称归一化与跨平台匹配
+
+# 常见版本后缀：匹配时去掉，避免 "X - Standard Edition" / "X Deluxe Edition" 对不上
+_EDITION_SUFFIXES = (
+    'digital deluxe edition', 'deluxe edition', 'ultimate edition',
+    'gold edition', 'platinum edition', 'complete edition',
+    'definitive edition', 'premium edition', 'enhanced edition',
+    'standard edition', 'game of the year edition', 'goty edition',
+    "collector's edition", 'collectors edition', "founder's edition",
+    'founders edition', 'deluxe pack', 'starter pack', 'ultimate pack',
+    'edition',
+)
+# 常见品牌前缀：Epic 有时带、Steam 有时不带
+_NAME_PREFIXES = (
+    "tom clancy's ", 'tom clancys ',
+    "sid meier's ", 'sid meiers ',
+)
+
+
+def canon_name(s):
+    """
+    把游戏英文名归一化成查表用的 key（只用于匹配，不用于显示）。
+    处理：大小写、全半角、商标符号、标点、& / and、品牌前缀、版本后缀。
+    """
+    if not s:
+        return ''
+    s = str(s)
+    # 先去掉商标符号：™ 在 NFKC 下会被拆成 "TM"，必须提前删
+    for ch in ('\u2122', '\u00ae', '\u00a9'):   # ™ ® ©
+        s = s.replace(ch, '')
+    s = unicodedata.normalize('NFKC', s)
+    s = s.lower().replace('&', ' and ')
+    s = s.replace('\u2019', "'").replace('\u2018', "'")
+    s = s.replace("'", '')
+    s = s.replace('_', ' ')
+    s = re.sub(r'[^\w\s]', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    # 去掉品牌前缀
+    changed = True
+    while changed:
+        changed = False
+        for p in _NAME_PREFIXES:
+            if s.startswith(p):
+                s = s[len(p):].strip()
+                changed = True
+    # 去掉版本后缀（可能多个，如 "X Deluxe Edition"）
+    changed = True
+    while changed:
+        changed = False
+        for suf in _EDITION_SUFFIXES:
+            if len(s) > len(suf) and s.endswith(' ' + suf):
+                s = s[:-len(suf) - 1].strip()
+                changed = True
+                break
+    return s
+
+
+def load_aliases():
+    """跨平台英文名别名表：归一化后的变体 -> 归一化后的规范英文名"""
+    out = {}
+    try:
+        from name_aliases import ALIASES
+        for k, v in ALIASES.items():
+            ck, cv = canon_name(k), canon_name(v)
+            if ck and cv:
+                out[ck] = cv
+    except Exception:
+        pass
+    try:
+        remote = epiccn_update.load_remote_data().get('aliases') or {}
+        for k, v in remote.items():
+            ck, cv = canon_name(k), canon_name(v)
+            if ck and cv:
+                out[ck] = cv
+    except Exception:
+        pass
+    return out
+
+
+def load_overrides(platform):
+    """平台专属译名覆盖：{归一化英文名: 中文名}"""
+    out = {}
+    try:
+        from name_aliases import OVERRIDES
+        for k, v in (OVERRIDES.get(platform) or {}).items():
+            ck = canon_name(k)
+            if ck and v:
+                out[ck] = v
+    except Exception:
+        pass
+    try:
+        remote = epiccn_update.load_remote_data().get('overrides') or {}
+        for k, v in (remote.get(platform) or {}).items():
+            ck = canon_name(k)
+            if ck and v:
+                out[ck] = v
+    except Exception:
+        pass
+    return out
+
+
+class Lookup:
+    """
+    按平台查词表的统一入口。
+    优先级：用户手动 > 平台专属覆盖 > 在线同步 > 内置词表；
+    匹配顺序：精确英文名 -> 归一化英文名 -> 别名映射后的归一化英文名。
+    """
+
+    def __init__(self, platform='epic'):
+        self.platform = platform
+        self.exact = {}
+        self.canon = {}
+
+        def add_layer(d):
+            for en, zh in d.items():
+                if not en or not zh:
+                    continue
+                self.exact[en] = zh
+                c = canon_name(en)
+                if c:
+                    self.canon[c] = zh
+
+        add_layer(load_base_table())
+        add_layer(load_remote_table())
+        # 平台专属覆盖（内置 + 在线）：带版本后缀的精确条目一并覆盖
+        for en, zh in load_overrides(platform).items():
+            self.canon[en] = zh
+            for k in list(self.exact):
+                if canon_name(k) == en:
+                    self.exact[k] = zh
+        add_layer(load_user_table())
+        self.aliases = load_aliases()
+
+    def zh(self, title):
+        """返回中文名；查不到返回空字符串"""
+        if not title:
+            return ''
+        if title in self.exact:
+            return self.exact[title]
+        c = canon_name(title)
+        if not c:
+            return ''
+        if c in self.canon:
+            return self.canon[c]
+        tgt = self.aliases.get(c)
+        if tgt and tgt in self.canon:
+            return self.canon[tgt]
+        return ''
 
 
 def _pair_key(pair, scope=''):
@@ -253,7 +404,7 @@ def read_all():
     rows = []
     seen = set()
     sources = load_source_map()
-    known_sources = set(sources.values())
+    lookup = Lookup('epic')
     table = full_table()
     rev = {}
     for en, zh in table.items():
@@ -283,11 +434,11 @@ def read_all():
         cat_title = cat['title'] if cat else None
         source = (sources.get(_pair_key(pair, 'c'))
                   or sources.get(_pair_key(pair, 'l'))
-                  or (cat_title if cat_title in table else None)
+                  or (cat_title if lookup.zh(cat_title) else None)
                   or rev.get(cat_title)
-                  or (title if title in table else None)
+                  or (title if lookup.zh(title) else None)
                   or rev.get(title)
-                  or (lib_title if lib_title in table else None)
+                  or (lib_title if lookup.zh(lib_title) else None)
                   or title)
 
         rows.append({
@@ -311,13 +462,13 @@ def _write_json(path, data):
     os.replace(tmp, path)
 
 
-def apply_to_cache(table=None, progress=None):
+def apply_to_cache(lookup=None, progress=None):
     """
     把词表写进两个缓存文件。
     返回 (改写数, 未匹配列表, 备份目录)
     """
-    if table is None:
-        table = full_table()
+    if lookup is None:
+        lookup = Lookup('epic')
     lib = find_library_cache()
 
     bkdir = backup_current()
@@ -330,10 +481,10 @@ def apply_to_cache(table=None, progress=None):
 
     def original_title(pair, title, scope):
         """推断条目的英文原名；已是中文且无法反查时返回 None。"""
-        if title in table:
+        if lookup.zh(title):
             return title
         key = _pair_key(pair, scope)
-        if key and sources.get(key) in table:
+        if key and lookup.zh(sources.get(key, '')):
             return sources[key]
         return None
 
@@ -357,7 +508,7 @@ def apply_to_cache(table=None, progress=None):
                 elif status_of(t) != 'zh':
                     missed.append(t)
                 continue
-            zh = table.get(en) if en else None
+            zh = lookup.zh(en) if en else None
             if en:
                 key = _pair_key(pair, 'c')
                 if key and sources.get(key) != en:
@@ -383,7 +534,7 @@ def apply_to_cache(table=None, progress=None):
             if pair in protected:
                 continue
             en = original_title(pair, t, 'l')
-            zh = table.get(en) if en else None
+            zh = lookup.zh(en) if en else None
             if en:
                 key = _pair_key(pair, 'l')
                 if key and sources.get(key) != en:

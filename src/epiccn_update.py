@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 REPO = 'kelecc/epic-cn'
-APP_VERSION = '1.0.5'
+APP_VERSION = '1.0.6'
 BRANCH = 'main'
 
 # 同步下来的词表和状态放在用户可写目录（程序装在 Program Files 下时也能写）
@@ -118,18 +118,43 @@ def names_check_due():
 
 # ------------------------------------------------------------ 在线词表
 
-def load_remote_table():
-    """读取已同步的在线词表；没有/损坏时返回 {}"""
+def _clean_map(d):
+    """过滤成干净的 字符串->字符串 字典"""
+    if not isinstance(d, dict):
+        return {}
+    return {k: v for k, v in d.items()
+            if isinstance(k, str) and isinstance(v, str)
+            and k.strip() and v.strip()}
+
+
+def _clean_overrides(d):
+    if not isinstance(d, dict):
+        d = {}
+    return {'epic': _clean_map(d.get('epic')),
+            'steam': _clean_map(d.get('steam'))}
+
+
+def load_remote_data():
+    """读取已同步的在线词表数据：names / aliases / overrides；没有或损坏时返回空结构"""
+    empty = {'names': {}, 'aliases': {}, 'overrides': {'epic': {}, 'steam': {}}}
     try:
         with open(NAMES_FILE, encoding='utf-8') as fp:
             d = json.load(fp)
-        names = d.get('names') if isinstance(d, dict) else None
-        if isinstance(names, dict) and names:
-            return {str(k): str(v) for k, v in names.items()
-                    if str(k).strip() and str(v).strip()}
+        if not isinstance(d, dict):
+            return empty
+        names = _clean_map(d.get('names'))
+        if not names:
+            return empty
+        return {'names': names,
+                'aliases': _clean_map(d.get('aliases')),
+                'overrides': _clean_overrides(d.get('overrides'))}
     except Exception:
-        pass
-    return {}
+        return empty
+
+
+def load_remote_table():
+    """读取已同步的在线词表（只有 names）；没有/损坏时返回 {}"""
+    return load_remote_data()['names']
 
 
 def _validate_names(obj):
@@ -188,13 +213,17 @@ def sync_names(force=False):
         names = _validate_names(obj)
         if names is None:
             raise UpdateError('在线词表格式不正确')
+        aliases = _clean_map(obj.get('aliases'))
+        overrides = _clean_overrides(obj.get('overrides'))
     except Exception as e:
         return {'status': 'error', 'total': 0, 'added': 0,
                 'message': '词表同步失败：%s' % e}
 
     # 用内容哈希判断是否真的变了（远程 sha 不稳定或走 raw 时没有 sha）
+    # 别名/平台覆盖也算进哈希，改了它们同样会触发更新
     content_hash = hashlib.sha256(
-        json.dumps(names, ensure_ascii=False, sort_keys=True).encode('utf-8')
+        json.dumps({'names': names, 'aliases': aliases, 'overrides': overrides},
+                   ensure_ascii=False, sort_keys=True).encode('utf-8')
     ).hexdigest()
     old_hash = ''
     try:
@@ -228,7 +257,8 @@ def sync_names(force=False):
         tmp = NAMES_FILE + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as fp:
             json.dump({'version': version, 'sha': sha, 'hash': content_hash,
-                       'saved_at': now, 'names': names},
+                       'saved_at': now, 'names': names,
+                       'aliases': aliases, 'overrides': overrides},
                       fp, ensure_ascii=False)
         os.replace(tmp, NAMES_FILE)
     except Exception as e:

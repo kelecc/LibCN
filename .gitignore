@@ -46,9 +46,11 @@ desktop.ini
 
 # Project specific
 backups/
+backups_steam/
 *.backup
 user_names.json
 source_map.json
+steam_sources.json
 *.log
 
 # Temporary files

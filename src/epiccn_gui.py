@@ -18,8 +18,10 @@ sys.path.insert(0, HERE)
 
 import epiccn_core as core
 import epiccn_update as upd
+import steam_store
 
-APP_TITLE = 'Epic 库中文化工具'
+APP_TITLE = 'Epic / Steam 库中文化工具'
+STORE_LABELS = {'epic': 'Epic', 'steam': 'Steam'}
 
 ctk.set_appearance_mode('light')
 
@@ -113,6 +115,7 @@ class App:
         self._syncing_names = False
         self._checking_update = False
         self._keep_msg = None
+        self.store = 'epic'   # 当前平台：epic / steam
 
         self._init_fonts()
         self._init_geometry()
@@ -319,13 +322,24 @@ class App:
             text_color=C['text'], anchor='w')
         self.lbl_title.pack(anchor='w')
         self.lbl_sub = ctk.CTkLabel(
-            head_left, text='把 Epic 游戏库里的英文名换成中文',
+            head_left, text='把 Epic / Steam 游戏库里的英文名换成中文',
             font=self.fonts['subtitle'], text_color=C['text2'], anchor='w')
         self.lbl_sub.pack(anchor='w', pady=(2, 0))
 
-        # 右侧：版本号 + 同步词表 / 检查更新
+        # 右侧：平台切换 + 版本号 + 同步词表 / 检查更新
         head_right = ctk.CTkFrame(self.header, fg_color='transparent')
         head_right.grid(row=0, column=1, sticky='ne')
+        self.store_var = tk.StringVar(value='Epic')
+        self.store_switch = ctk.CTkSegmentedButton(
+            head_right, values=['Epic', 'Steam'], variable=self.store_var,
+            command=self.on_store_change, width=136, height=30,
+            corner_radius=10, border_width=2,
+            fg_color=C['border'], selected_color=C['accent'],
+            selected_hover_color=C['accent2'],
+            unselected_color=C['surface'],
+            unselected_hover_color=C['ghost_hover'],
+            text_color=C['text'], font=self.fonts['button'])
+        self.store_switch.pack(side='left', padx=(0, 10))
         self.lbl_ver = ctk.CTkLabel(
             head_right, text='v' + upd.APP_VERSION,
             font=self.fonts['subtitle'], text_color=C['text3'])
@@ -534,8 +548,9 @@ class App:
         self.prog.set(0)
 
         # 先 pack 右侧按钮，保证窗口缩小时优先保留按钮，状态文字可被压缩
-        self._primary_btn(self.bottom, '一键汉化并重启 Epic',
-                          self.apply_all).pack(side='right')
+        self.btn_apply = self._primary_btn(
+            self.bottom, '一键汉化并重启 Epic', self.apply_all)
+        self.btn_apply.pack(side='right')
         self._ghost_btn(
             self.bottom, '仅写入（不启动）',
             lambda: self.apply_all(launch=False)).pack(side='right',
@@ -549,33 +564,51 @@ class App:
     def say(self, text):
         self.msg.configure(text=text)
 
+    def on_store_change(self, value):
+        """切换 Epic / Steam 平台"""
+        store = 'steam' if value == 'Steam' else 'epic'
+        if store == self.store:
+            return
+        if self.busy:
+            self.store_var.set(STORE_LABELS[self.store])
+            return
+        self.store = store
+        self.btn_apply.configure(
+            text='一键汉化并重启 ' + STORE_LABELS[store])
+        self.tree.selection_remove(self.tree.selection())
+        self.lbl_origin.configure(text='（在上方选中一条）')
+        self.zh.set('')
+        self.refresh()
+
     def refresh(self):
         if self.busy:
             return
-        self.say('正在读取 Epic 缓存…')
+        store = self.store
+        self.say(f'正在读取 {STORE_LABELS[store]} 游戏库…')
 
         def work():
-            rows = core.read_all()
-            table = core.full_table()
-            self.root.after(0, lambda: self._after_read(rows, table))
+            try:
+                if store == 'steam':
+                    rows = steam_store.read_all()
+                else:
+                    rows = core.read_all()
+                lookup = core.Lookup(store)
+                self.root.after(
+                    0, lambda: self._after_read(rows, lookup, store))
+            except Exception as e:
+                self.root.after(
+                    0, lambda e=e: self.say('读取失败：%s' % e))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _after_read(self, rows, table):
+    def _after_read(self, rows, lookup, store):
+        if store != self.store:
+            return
         self.rows = []
-        # 已写入缓存的条目在界面里显示的是中文标题，但词表仍以英文原名为键；
-        # 反向映射出英文键，保证编辑/还原手动译名时能命中同一词条。
-        rev = {}
-        for en, zh in table.items():
-            if zh:
-                rev.setdefault(zh, en)
         for r in rows:
             t = r['title']
-            source = r.get('source') or (t if t in table else rev.get(t))
-            if source is None:
-                lt = r.get('libTitle', '')
-                source = lt if lt in table else (rev.get(lt) or t)
-            zh = table.get(source, '')
+            source = r.get('source') or t
+            zh = lookup.zh(source) or lookup.zh(t)
             if not zh and core.has_cn(t):
                 # 官方中文标题（无法反查英文键）直接显示当前中文名
                 zh = t
@@ -584,9 +617,10 @@ class App:
                 'title': t,
                 'source': source,
                 'status': core.status_of(t),
-                'zh': zh,
+                'zh': zh or '',
                 'kind': r.get('kind', 'game'),
             })
+        self.lookup = lookup
         self.apply_filter()
         n = {'total': len(self.rows)}
         for k in ('zh', 'mixed', 'en'):
@@ -594,7 +628,12 @@ class App:
         for k, v in self.stat_cards.items():
             v.set(str(n[k]))
         msg, self._keep_msg = self._keep_msg, None
-        self.say(msg or '读取完成')
+        if msg:
+            self.say(msg)
+        elif store == 'steam' and not self.rows:
+            self.say('未检测到 Steam 安装或没有已安装游戏')
+        else:
+            self.say('读取完成')
 
     def apply_filter(self):
         q = self.search_entry.get().strip().lower()
@@ -695,7 +734,10 @@ class App:
             return
         del ut[source]
         core.save_user_table(ut)
-        r['zh'] = core.load_base_table().get(source, '')
+        zh = core.Lookup(self.store).zh(source)
+        if not zh and core.has_cn(r['title']):
+            zh = r['title']
+        r['zh'] = zh
         self.say(f'已恢复：{source}')
         self.apply_filter()
 
@@ -703,36 +745,57 @@ class App:
     def apply_all(self, launch=True):
         if self.busy:
             return
-        if core.epic_running():
+        store = self.store
+        label = STORE_LABELS[store]
+        if store == 'steam':
+            running, close_fn = steam_store.steam_running, steam_store.close_steam
+        else:
+            running, close_fn = core.epic_running, core.close_epic
+        if running():
             if not messagebox.askyesno(
-                    '需要关闭 Epic',
-                    '写入前必须完全退出 Epic。\n\n现在自动关闭并继续？'):
+                    '需要关闭 ' + label,
+                    f'写入前必须完全退出 {label}。\n\n现在自动关闭并继续？'):
                 return
-            self.say('正在关闭 Epic…')
+            self.say(f'正在关闭 {label}…')
             self.root.update_idletasks()
-            core.close_epic()
+            close_fn()
 
         self.busy = True
         self.prog.set(0)
-        self.say('正在写入缓存…')
+        self.say('正在写入…')
 
         def work():
             try:
-                n, missed, bk = core.apply_to_cache(
-                    progress=lambda i, t: self.root.after(
-                        0, lambda i=i, t=t: self.prog.set(i / t)))
-                self.root.after(0, lambda: self._after_apply(n, missed, bk,
-                                                             launch))
+                lookup = core.Lookup(store)
+
+                def prog(i, t):
+                    self.root.after(
+                        0, lambda i=i, t=t: self.prog.set(i / t))
+
+                if store == 'steam':
+                    n, missed, bk = steam_store.apply_to_manifests(
+                        lookup=lookup, progress=prog)
+                else:
+                    n, missed, bk = core.apply_to_cache(
+                        lookup=lookup, progress=prog)
+                self.root.after(
+                    0, lambda: self._after_apply(n, missed, bk, launch, store))
             except Exception as ex:
-                self.root.after(0, lambda: self._fail(str(ex)))
+                self.root.after(0, lambda ex=ex: self._fail(str(ex)))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _after_apply(self, n, missed, bk, launch):
+    def _after_apply(self, n, missed, bk, launch, store):
         self.busy = False
         self.prog.set(1.0)
+        if store == 'steam' and not bk:
+            messagebox.showinfo('提示', '未检测到 Steam 安装或没有已安装游戏')
+            return
         if launch:
-            core.launch_epic()
+            if store == 'steam':
+                steam_store.launch_steam()
+            else:
+                core.launch_epic()
         self.refresh()
         msg = f'已写入 {n} 项。\n\n备份位置：{bk}'
         if missed:
@@ -749,14 +812,21 @@ class App:
 
     # ============================================================ 还原
     def restore(self):
-        bks = core.list_backups()
+        store = self.store
+        label = STORE_LABELS[store]
+        if store == 'steam':
+            bks = steam_store.list_backups()
+            running = steam_store.steam_running
+        else:
+            bks = core.list_backups()
+            running = core.epic_running
         if not bks:
-            messagebox.showinfo('提示', '还没有任何备份')
+            messagebox.showinfo('提示', f'还没有 {label} 的备份')
             return
         names = [os.path.basename(b) for b in bks[:10]]
 
         dlg = ctk.CTkToplevel(self.root)
-        dlg.title('还原备份')
+        dlg.title(f'还原备份 - {label}')
         dlg.transient(self.root)
         dlg.configure(fg_color=C['bg'])
         dlg.resizable(False, False)
@@ -783,10 +853,14 @@ class App:
 
         def ok():
             nm = pick.get()
-            if core.epic_running():
-                messagebox.showwarning('提示', '请先完全退出 Epic', parent=dlg)
+            if running():
+                messagebox.showwarning(
+                    '提示', f'请先完全退出 {label}', parent=dlg)
                 return
-            ok_, msg = core.restore_backup(bks[names.index(nm)])
+            if store == 'steam':
+                ok_, msg = steam_store.restore_backup(bks[names.index(nm)])
+            else:
+                ok_, msg = core.restore_backup(bks[names.index(nm)])
             dlg.destroy()
             messagebox.showinfo('还原', msg)
             self.refresh()

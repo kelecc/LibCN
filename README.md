@@ -1,6 +1,6 @@
 # Epic 库中文化工具
 
-把 Epic 游戏库里的英文名换成中文，支持手动编辑、批量汉化、备份还原。
+把 Epic / Steam 游戏库里的英文名换成中文，两个平台共用一个工具和一份词表，支持手动编辑、批量汉化、备份还原。
 
 ![GitHub release](https://img.shields.io/github/v/release/kelecc/epic-cn)
 ![GitHub stars](https://img.shields.io/github/stars/kelecc/epic-cn?style=social)
@@ -18,11 +18,12 @@
 
 ## ✨ 特性
 
-- **2427 条游戏译名**：内置社区通行译名词表，覆盖主流大作
+- **支持 Epic + Steam**：右上角一键切换平台；Steam 当前处理已安装游戏（`appmanifest_*.acf` 的 `name` 字段），自动扫描多库目录
+- **共用一份词表**：2427 条游戏译名，跨平台英文名差异通过名称归一化（去商标符号 / 版本后缀 / 品牌前缀）+ 别名映射自动匹配，少数平台官方译名不同可单独覆盖
 - **智能识别**：自动区分游戏、DLC、附加内容、引擎
 - **三态显示**：已汉化（绿）、中英混写（黄）、纯英文（红）
 - **手动编辑**：双击任意条目即可修改中文名
-- **一键汉化**：自动关闭 Epic → 写入缓存 → 重新启动
+- **一键汉化**：自动关闭对应平台 → 写入缓存/清单 → 重新启动，写入前自动备份
 - **备份还原**：每次写入自动备份，随时可还原
 - **在线同步词表**：自动从仓库同步最新 `data/names.json`，不发新版本也能更新译名（也可手动点「同步词表」）
 - **自动检查更新**：启动时检测 GitHub 新 Release，有更新会弹窗提醒并可一键前往下载（也可手动点「检查更新」）
@@ -65,11 +66,11 @@ python build.py
 
 ### 使用 exe 版本
 
-1. 下载 `Epic 库中文化工具.exe`
-2. 双击运行
-3. 点击 **"一键汉化并重启 Epic"**
+1. 下载 `epic-cn.zip`，解压后双击 `epic-cn\epic-cn.exe`
+2. 在右上角选择 **Epic** 或 **Steam**
+3. 点击 **"一键汉化并重启 Epic / Steam"**
 4. 等待自动完成
-5. 打开 Epic 查看效果
+5. 打开对应平台查看效果
 
 ### 使用源码版本
 
@@ -137,9 +138,12 @@ Epic 客户端把库数据缓存在本地：
 
 工具修改 `catalog-cache.json` 里每条的 `item.title`，Epic 启动时读缓存，中文名就生效。
 
+Steam 已安装游戏的名字来自各库目录 `steamapps\appmanifest_<appid>.acf` 的 `"name"` 字段（库目录从 `libraryfolders.vdf` 读取）。工具只替换这个字段并全程备份，未安装游戏依赖的二进制 `appinfo.vdf` 暂不处理。
+
 ### 名称匹配
 
-工具通过 `(namespaceId, itemId)` 关联 library 和 catalog，确保显示的是 Epic 实际看到的名字。
+- Epic：通过 `(namespaceId, itemId)` 关联 library 和 catalog，确保显示的是 Epic 实际看到的名字
+- 跨平台匹配：英文名做归一化（大小写、商标符号、标点、`Tom Clancy's` 等品牌前缀、`Standard Edition` 等版本后缀）后查表；仍对不上的由 `src/name_aliases.py` 的别名映射（变体 -> 规范英文名）兜底；极少数两边官方名不同的可在 `OVERRIDES` 里按平台覆盖
 
 ### 类型识别
 
@@ -154,28 +158,36 @@ Epic 客户端把库数据缓存在本地：
 
 ### 翻译来源
 
-**纯本地词表，不联网。** 两层：
+**本地词表为主，可选联网同步。** 优先级从高到低：
 
 1. `user_names.json` —— 你在工具里手动填的（最高优先）
-2. `src/epic_names_cn.py` —— 内置词表（2427 条，社区通行译名）
+2. 平台专属覆盖（`src/name_aliases.py` 的 `OVERRIDES` / 在线词表里的 `overrides`）
+3. 在线同步的 `data/names.json`（`%LOCALAPPDATA%\epic-cn\synced_names.json`，24 小时自动检查一次，可在右上角手动「同步词表」）
+4. `src/epic_names_cn.py` + `popular_names.py` —— 内置词表（2427 条，社区通行译名）
 
-Epic 国区商店返回的标题本身就是英文，没有官方中文名可拉，所以用的是玩家平时叫的名字。
+在线词表 JSON 含 `names`（英文名 -> 中文名）、`aliases`（跨平台英文名变体 -> 规范英文名）、`overrides`（按平台覆盖译名），由 `python export_names.py` 从仓库源码导出。
 
 ## 📁 项目结构
 
 ```
 epic-cn/
 ├── src/
-│   ├── epiccn_core.py      # 核心逻辑（读取、写入、类型识别）
-│   ├── epiccn_gui.py       # 图形界面
+│   ├── epiccn_core.py      # 公共层 + Epic 逻辑（词表归一化/别名、读写、类型识别）
+│   ├── steam_store.py      # Steam 逻辑（定位库目录、读写 appmanifest、备份还原）
+│   ├── epiccn_gui.py       # 图形界面（Epic / Steam 切换）
+│   ├── epiccn_update.py    # 更新检查 + 在线词表同步
 │   ├── epic_names_cn.py    # 内置词表（2427 条）
 │   ├── popular_names.py    # 热门游戏补充词表
+│   ├── name_aliases.py     # 跨平台英文名别名 / 平台专属译名覆盖
 │   ├── patch_cache.py      # 命令行版写入脚本
 │   └── merge_popular.py    # 词表合并工具
+├── data/names.json         # 在线词表数据（导出物，客户端同步用）
+├── export_names.py         # 导出在线词表脚本
 ├── assets/
 │   ├── gui-screenshot.png  # 界面截图
 │   └── epic-library-screenshot.png  # Epic 库汉化效果
-├── backups/                # 自动备份目录
+├── backups/                # Epic 自动备份目录
+├── backups_steam/          # Steam 自动备份目录
 ├── user_names.json         # 用户手动填写的译名
 ├── 一键汉化 Epic.bat       # Windows 快捷启动
 ├── LICENSE                 # MIT 许可证
@@ -193,6 +205,8 @@ epic-cn/
 ```python
     "游戏英文名": "中文名",
 ```
+
+改完运行 `python export_names.py` 更新 `data/names.json`，提交推送后客户端会自动同步（不用发新版本）。跨平台英文名不一致时在 `src/name_aliases.py` 的 `ALIASES` 里加 `"变体英文名": "规范英文名"`。
 
 ### 报告问题
 
