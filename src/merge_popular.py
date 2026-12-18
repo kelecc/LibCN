@@ -27,9 +27,11 @@ def main():
 
     print(f'原词表 {len(EPIC_CN)} 条，新增 {len(new)} 条')
 
-    # 读原文件，插入到结尾的 } 之前
+    # 读原文件，插入到 EPIC_CN 字典的结束 } 之前
+    # （文件末尾还有 DISPLAY_FIX 等其它字典，不能直接找最后一个 }）
     src = open(TARGET, encoding='utf-8').read()
-    idx = src.rstrip().rfind('}')
+    start = src.index('EPIC_CN = {')
+    idx = src.index('\n}', start)
     head = src[:idx].rstrip()
 
     lines = ['', '', '    # ---- 热门游戏补充（popular_names.py 合并）----']
@@ -38,7 +40,7 @@ def main():
         vv = new[k].replace('\\', '\\\\').replace('"', '\\"')
         lines.append(f'    "{kk}": "{vv}",')
 
-    out = head + '\n' + '\n'.join(lines) + '\n}\n'
+    out = head + '\n' + '\n'.join(lines) + src[idx:]
     shutil.copy2(TARGET, TARGET + '.bak')
     with open(TARGET, 'w', encoding='utf-8') as fp:
         fp.write(out)

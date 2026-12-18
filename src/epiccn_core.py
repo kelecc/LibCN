@@ -434,7 +434,21 @@ def launch_epic():
     """启动 Epic 客户端"""
     exe = os.path.expandvars(
         r'%LOCALAPPDATA%\Epic Games\Launcher\EpicGamesLauncher.exe')
-    if os.path.exists(exe):
-        os.startfile(exe)
+    if not os.path.exists(exe):
+        return False
+    if getattr(sys, 'frozen', False):
+        # PyInstaller onedir 会把 _internal 加进 PATH，子进程 Epic 若继承了这个 PATH，
+        # 会加载并锁住我们目录里的 VCRUNTIME140.dll 等运行库，导致以后无法重新打包。
+        # 启动前把 _internal 从 PATH 里去掉，并让工作目录回到 Epic 自己的目录。
+        internal = os.path.join(
+            os.path.dirname(os.path.abspath(sys.executable)), '_internal')
+        env = os.environ.copy()
+        parts = env.get('PATH', '').split(os.pathsep)
+        internal_l = os.path.normcase(os.path.abspath(internal))
+        parts = [p for p in parts
+                 if not p or os.path.normcase(os.path.abspath(p)) != internal_l]
+        env['PATH'] = os.pathsep.join(parts)
+        subprocess.Popen([exe], env=env, cwd=os.path.dirname(exe))
         return True
-    return False
+    os.startfile(exe)
+    return True

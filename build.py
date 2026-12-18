@@ -51,12 +51,22 @@ if os.path.isdir(old_backups):
     backup_hold = tempfile.mkdtemp(prefix="epiccn_backups_")
     shutil.copytree(old_backups, os.path.join(backup_hold, "backups"))
     print(f"已暂存 {len(os.listdir(old_backups))} 个备份目录")
-for d in ["build", "dist"]:
-    if os.path.exists(d):
-        shutil.rmtree(d)
-for f in os.listdir("."):
-    if f.endswith(".spec"):
-        os.remove(f)
+try:
+    for d in ["build", "dist"]:
+        if os.path.exists(d):
+            shutil.rmtree(d)
+    for f in os.listdir("."):
+        if f.endswith(".spec"):
+            os.remove(f)
+except Exception as e:
+    # 旧版 exe 还在运行、或被 Epic 等进程占用时清理会失败，此时必须把备份放回去
+    if backup_hold:
+        shutil.copytree(os.path.join(backup_hold, "backups"),
+                        old_backups, dirs_exist_ok=True)
+        shutil.rmtree(backup_hold, ignore_errors=True)
+    print(f"✗ 清理旧文件失败：{e}")
+    print("  请先完全退出 epic-cn.exe 和 Epic 客户端后再重新打包")
+    sys.exit(1)
 
 print()
 print("开始打包（onedir 模式）...")
@@ -75,6 +85,7 @@ cmd = [
     # 包含所有需要的数据文件
     "--add-data", f"src{os.pathsep}src/",
     # 显式导入所有模块
+    "--hidden-import", "customtkinter",
     "--hidden-import", "tkinter",
     "--hidden-import", "tkinter.ttk",
     "--hidden-import", "tkinter.messagebox",
@@ -82,6 +93,12 @@ cmd = [
     "--hidden-import", "epiccn_core",
     "--hidden-import", "epic_names_cn",
     "--hidden-import", "popular_names",
+    # customtkinter 里可选导入的 PIL 用不到，顺带排除被它牵连进来的大包，控制体积
+    "--exclude-module", "PIL",
+    "--exclude-module", "numpy",
+    "--exclude-module", "psutil",
+    "--exclude-module", "yaml",
+    "--exclude-module", "charset_normalizer",
     # 主程序
     "src/epiccn_gui.py",
 ]
