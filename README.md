@@ -14,6 +14,12 @@
 
 ## ✅ 实际效果
 
+### Steam 库汉化效果
+
+![Steam 库汉化效果](assets/steam-screenshot.png)
+
+### Epic 库汉化效果
+
 ![Epic 库汉化效果](assets/epic-library-screenshot.png)
 
 ## ✨ 特性
@@ -188,12 +194,14 @@ LibCN/
 │   ├── libcn_names_cn.py   # 内置词表（2427 条）
 │   ├── popular_names.py    # 热门游戏补充词表
 │   ├── name_aliases.py     # 跨平台英文名别名 / 平台专属译名覆盖
-│   ├── patch_cache.py      # 命令行版写入脚本
+│   ├── patch_steam.py      # Steam 命令行版写入脚本
+│   ├── patch_cache.py      # Epic 命令行版写入脚本
 │   └── merge_popular.py    # 词表合并工具
 ├── data/names.json         # 在线词表数据（导出物，客户端同步用）
 ├── export_names.py         # 导出在线词表脚本
 ├── assets/
-│   ├── gui-screenshot.png  # 界面截图
+│   ├── gui-screenshot.png       # 界面截图
+│   ├── steam-screenshot.png     # Steam 库汉化效果
 │   └── epic-library-screenshot.png  # Epic 库汉化效果
 ├── backups/                # Epic 自动备份目录
 ├── backups_steam/          # Steam 自动备份目录（清单 + appinfo 分片）
