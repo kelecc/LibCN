@@ -150,7 +150,7 @@ EPIC_CN = {
     "Saints Row IV Re-Elected": "黑道圣徒 4 重选版",
     "Second Extinction™": "二次灭绝",
     "Severed Steel": "断钢",
-    "Shadow Tactics Blades of the Shogun": "影子战术：将军之刃",
+    "Shadow Tactics Blades of the Shogun": "影子战术：爱子的选择",
     "Shadow Tactics: Blades of the Shogun": "影子战术：将军之刃",
     "Shadow of the Tomb Raider: Definitive Edition": "古墓丽影：暗影 决定版",
     "Sid Meier's Civilization VI": "文明 6",
@@ -1587,6 +1587,8 @@ EPIC_CN = {
     "Zombie Army Trilogy": "僵尸部队三部曲",
     "iRacing": "iRacing",
     "rFactor 2": "rFactor 2",
+    "《Battlefield 4™》高级版": "战地风云 4 高级版",
+    "My Time at Sandrock Multiplayer": "沙石镇时光 多人游戏",
 }
 
 # 仅用于展示修正的对照（键为官方中文标题，值为更通顺的中文写法）。

@@ -1414,6 +1414,7 @@ POPULAR = {
     "The Sims": "模拟人生",
     "My Time at Portia": "波西亚时光",
     "My Time at Sandrock": "沙石镇时光",
+    "My Time at Sandrock Multiplayer": "沙石镇时光 多人游戏",
     "My Time at Evershine": "永恒之境",
     "Atelier Ryza": "莱莎的炼金工房",
     "Atelier": "炼金工房",
