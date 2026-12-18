@@ -939,14 +939,13 @@ class App:
                         0, lambda r=res: self._after_names_sync(r, auto=True))
         except Exception:
             pass
-        # 2) 新版本检查（24 小时内只查一次）
+        # 2) 新版本检查：每次启动都主动检查一次
         try:
-            if upd.release_check_due():
-                rel = upd.check_latest_release()
-                upd.mark_release_checked()
-                if upd.is_newer(rel.get('tag', '')):
-                    self.root.after(
-                        0, lambda r=rel: self._show_update_dialog(r))
+            rel = upd.check_latest_release()
+            upd.mark_release_checked()
+            if upd.is_newer(rel.get('tag', '')):
+                self.root.after(
+                    0, lambda r=rel: self._show_update_dialog(r))
         except Exception:
             pass
 

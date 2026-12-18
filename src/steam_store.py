@@ -235,10 +235,17 @@ def read_all():
             'installed': False,
         })
 
-    # 2) 已安装：来自 appmanifest
+    # 2) 已安装：Steam 中文界面实际显示的是 appinfo 里的名字
+    #    （name_localized.schinese 优先），appmanifest 的 name 只作后备。
     for it in manifests:
         name, appid = it['name'], it['appid']
-        # 清单里已经是中文（之前写入过）时，用记录下来的英文原名继续查词表
+        try:
+            info = apps.get(int(appid))
+        except ValueError:
+            info = None
+        if info and info.get('name'):
+            name = info['name']
+        # 当前名已经是中文（之前写入过）时，用记录下来的英文原名继续查词表
         if core.has_cn(name):
             source = sources.get(appid) or name
         else:
@@ -313,17 +320,36 @@ def apply_to_manifests(lookup=None, progress=None):
 
     # 先算出已安装游戏的目标译名；同一 appid 也用于同步 appinfo 缓存
     sources = load_sources()
+    app_display = {}
+    for item in shard_items:
+        sh = item['shard']
+        for rec in sh['records']:
+            dn = steam_appinfo.get_display_name(sh, rec)
+            if dn:
+                app_display[rec['appid']] = dn
+
     manifest_rows = []
     manifest_zh = {}
     for it in items:
         name, appid = it['name'], it['appid']
         en = (sources.get(appid) or name) if core.has_cn(name) else name
-        zh = lookup.zh(en, appid=appid)
-        manifest_rows.append((it, en, zh))
         try:
-            manifest_zh[int(appid)] = zh
+            appid_int = int(appid)
         except (TypeError, ValueError):
-            pass
+            appid_int = None
+        disp = app_display.get(appid_int) if appid_int is not None else None
+        # 手动译名优先（可能针对清单原名，也可能针对 appinfo 里的中文显示名）
+        manual = lookup.manual_zh(en) or (lookup.manual_zh(disp) if disp else '')
+        if manual:
+            zh = manual
+        elif disp and core.has_cn(disp):
+            # appinfo 在 Steam 中文界面已经显示中文：清单同步成同名，避免版本名被缩写
+            zh = disp
+        else:
+            zh = lookup.zh(en, appid=appid)
+        manifest_rows.append((it, en, zh))
+        if appid_int is not None:
+            manifest_zh[appid_int] = zh
 
     # 先算出 appinfo 需要改哪些名称。
     # 注意：

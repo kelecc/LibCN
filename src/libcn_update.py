@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 REPO = 'kelecc/LibCN'
-APP_VERSION = '1.0.7'
+APP_VERSION = '1.0.8'
 BRANCH = 'main'
 
 # 同步下来的词表和状态放在用户可写目录（程序装在 Program Files 下时也能写）

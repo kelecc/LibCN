@@ -198,6 +198,25 @@ def get_name(shard, rec):
     return _get_common_str(shard, rec, 'name')
 
 
+def get_schinese(shard, rec):
+    """读取 name_localized.schinese（Steam 中文界面优先显示的本地化名）"""
+    common = _get_common(shard, rec)
+    if common is None:
+        return ''
+    loc = _find_entry(common, shard, 'name_localized')
+    if not loc or loc[1] != 0:
+        return ''
+    ent = _find_entry(loc[3], shard, 'schinese')
+    if not ent or ent[1] != 1:
+        return ''
+    return ent[3].decode('utf-8', 'replace')
+
+
+def get_display_name(shard, rec):
+    """Steam 中文界面实际显示的名字：优先 name_localized.schinese，否则 common.name"""
+    return get_schinese(shard, rec) or get_name(shard, rec)
+
+
 def get_type(shard, rec):
     return _get_common_str(shard, rec, 'type')
 
@@ -267,7 +286,7 @@ def read_apps(steam_dir):
         for item in load_shards(steam_dir):
             sh = item['shard']
             for rec in sh['records']:
-                name = get_name(sh, rec)
+                name = get_display_name(sh, rec)
                 if name:
                     apps[rec['appid']] = {
                         'name': name,
