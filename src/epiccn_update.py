@@ -148,26 +148,31 @@ def _validate_names(obj):
 
 
 def _fetch_remote_names():
-    """拉取远程 words.json：优先 GitHub API contents（国内较通），失败再试 raw"""
-    # 1. api.github.com contents 接口（返回 base64 内容）
-    try:
-        j = json.loads(_get(NAMES_API).decode('utf-8'))
-        if isinstance(j, dict) and j.get('content'):
-            raw = base64.b64decode(j['content'])
-            obj = json.loads(raw.decode('utf-8'))
-            if _validate_names(obj) is not None:
-                return j.get('sha', ''), obj
-    except Exception:
-        pass
+    """拉取远程 names.json：优先 GitHub API contents（国内较通），失败重试一次再试 raw"""
+    last = None
+    # 1. api.github.com contents 接口（返回 base64 内容），网络抖动时重试一次
+    for _ in range(2):
+        try:
+            j = json.loads(_get(NAMES_API).decode('utf-8'))
+            if isinstance(j, dict) and j.get('content'):
+                raw = base64.b64decode(j['content'])
+                obj = json.loads(raw.decode('utf-8'))
+                if _validate_names(obj) is not None:
+                    return j.get('sha', ''), obj
+            last = '在线词表格式不正确'
+            break
+        except Exception as e:
+            last = e
     # 2. raw.githubusercontent.com 备用地址
     try:
         raw = _get(NAMES_RAW)
         obj = json.loads(raw.decode('utf-8'))
         if _validate_names(obj) is not None:
             return '', obj
-    except Exception as e:
-        raise UpdateError(str(e))
-    raise UpdateError('在线词表格式不正确')
+        last = last or '在线词表格式不正确'
+    except Exception:
+        pass
+    raise UpdateError(str(last) if last else '在线词表格式不正确')
 
 
 def sync_names(force=False):
