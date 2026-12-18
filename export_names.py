@@ -13,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'src'))
 
-from epic_names_cn import EPIC_CN
+from libcn_names_cn import NAMES_CN
 from popular_names import POPULAR, norm
 from name_aliases import ALIASES, OVERRIDES
 
@@ -22,7 +22,7 @@ OUT = os.path.join(HERE, 'data', 'names.json')
 
 def build_table():
     """合并两份词表：内置词表优先，热门表里归一化后不重复的补进来"""
-    merged = dict(EPIC_CN)
+    merged = dict(NAMES_CN)
     have = {norm(k) for k in merged}
     for k, v in POPULAR.items():
         nk = norm(k)

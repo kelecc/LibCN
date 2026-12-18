@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Epic 库中文化 —— 核心层
+LibCN 库译 —— 核心层
 
 名称来源（两级）：
   1. user_names.json   用户在图形工具里手动填的（最高优先，永久保存）
-  2. epic_names_cn.py  内置词表（社区通行译名）
+  2. libcn_names_cn.py 内置词表（社区通行译名）
   未匹配的保持原文，并列入清单。
 
 写入目标：
@@ -19,7 +19,7 @@ import subprocess
 import sys
 import unicodedata
 
-import epiccn_update
+import libcn_update
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 源码运行时项目根目录是 src 的上一级；
@@ -154,8 +154,8 @@ KIND_LABEL = {'game': '游戏', 'dlc': 'DLC', 'extra': '附加内容', 'engine':
 # ------------------------------------------------------------ 词表
 
 def load_base_table():
-    from epic_names_cn import EPIC_CN
-    return dict(EPIC_CN)
+    from libcn_names_cn import NAMES_CN
+    return dict(NAMES_CN)
 
 
 def load_user_table():
@@ -175,7 +175,7 @@ def save_user_table(d):
 def load_remote_table():
     """在线同步下来的词表（没有同步过时为空）"""
     try:
-        return epiccn_update.load_remote_table()
+        return libcn_update.load_remote_table()
     except Exception:
         return {}
 
@@ -257,7 +257,7 @@ def load_aliases():
     except Exception:
         pass
     try:
-        remote = epiccn_update.load_remote_data().get('aliases') or {}
+        remote = libcn_update.load_remote_data().get('aliases') or {}
         for k, v in remote.items():
             ck, cv = canon_name(k), canon_name(v)
             if ck and cv:
@@ -279,7 +279,7 @@ def load_overrides(platform):
     except Exception:
         pass
     try:
-        remote = epiccn_update.load_remote_data().get('overrides') or {}
+        remote = libcn_update.load_remote_data().get('overrides') or {}
         for k, v in (remote.get(platform) or {}).items():
             ck = canon_name(k)
             if ck and v:
@@ -300,15 +300,19 @@ class Lookup:
         self.platform = platform
         self.exact = {}
         self.canon = {}
+        self.user_exact = {}
+        self.user_canon = {}
 
-        def add_layer(d):
+        def add_layer(d, exact=None, canon=None):
+            exact = self.exact if exact is None else exact
+            canon = self.canon if canon is None else canon
             for en, zh in d.items():
                 if not en or not zh:
                     continue
-                self.exact[en] = zh
+                exact[en] = zh
                 c = canon_name(en)
                 if c:
-                    self.canon[c] = zh
+                    canon[c] = zh
 
         add_layer(load_base_table())
         add_layer(load_remote_table())
@@ -318,23 +322,49 @@ class Lookup:
             for k in list(self.exact):
                 if canon_name(k) == en:
                     self.exact[k] = zh
-        add_layer(load_user_table())
+        user = load_user_table()
+        add_layer(user, self.user_exact, self.user_canon)
+        add_layer(user)
         self.aliases = load_aliases()
+        # Steam 专属：按 appid 记录的官方/社区中文名，作为英文词表查不到时的补充
+        self.appid_map = {}
+        if platform == 'steam':
+            try:
+                from steam_appid_cn import APPID_CN
+                self.appid_map = {str(k): v for k, v in APPID_CN.items()}
+            except Exception:
+                pass
 
-    def zh(self, title):
-        """返回中文名；查不到返回空字符串"""
+    def manual_zh(self, title):
+        """只查用户手动保存的译名；查不到返回空字符串"""
         if not title:
             return ''
-        if title in self.exact:
-            return self.exact[title]
+        if title in self.user_exact:
+            return self.user_exact[title]
         c = canon_name(title)
-        if not c:
-            return ''
-        if c in self.canon:
-            return self.canon[c]
-        tgt = self.aliases.get(c)
-        if tgt and tgt in self.canon:
-            return self.canon[tgt]
+        if c and c in self.user_canon:
+            return self.user_canon[c]
+        return ''
+
+    def zh(self, title, appid=None):
+        """返回中文名；查不到返回空字符串。appid 仅 Steam 用于补充官方译名"""
+        if title:
+            if title in self.user_exact:
+                return self.user_exact[title]
+            c = canon_name(title)
+            if c:
+                if c in self.user_canon:
+                    return self.user_canon[c]
+            if title in self.exact:
+                return self.exact[title]
+            if c:
+                if c in self.canon:
+                    return self.canon[c]
+                tgt = self.aliases.get(c)
+                if tgt and tgt in self.canon:
+                    return self.canon[tgt]
+        if appid is not None and self.appid_map:
+            return self.appid_map.get(str(appid), '') or ''
         return ''
 
 

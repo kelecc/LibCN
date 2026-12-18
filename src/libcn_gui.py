@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Epic 库中文化工具 —— customtkinter 浅色界面
+LibCN 库译 —— customtkinter 浅色界面（以 Steam 为主，同时支持 Epic）
 
-运行：python src/epiccn_gui.py
+运行：python src/libcn_gui.py
 """
 import os
 import sys
@@ -16,11 +16,12 @@ import customtkinter as ctk
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import epiccn_core as core
-import epiccn_update as upd
+import libcn_core as core
+import libcn_update as upd
 import steam_store
 
-APP_TITLE = 'Epic / Steam 库中文化工具'
+APP_TITLE = 'LibCN 库译'
+APP_SUBTITLE = '把 Steam / Epic 游戏库里的英文名换成中文'
 STORE_LABELS = {'epic': 'Epic', 'steam': 'Steam'}
 
 ctk.set_appearance_mode('light')
@@ -115,7 +116,7 @@ class App:
         self._syncing_names = False
         self._checking_update = False
         self._keep_msg = None
-        self.store = 'epic'   # 当前平台：epic / steam
+        self.store = 'steam'   # 当前平台：默认 Steam，可切换到 epic
 
         self._init_fonts()
         self._init_geometry()
@@ -243,9 +244,9 @@ class App:
 
         # 表格：行高 + 字号 + 列宽
         st = self.style
-        st.configure('Epic.Treeview', rowheight=cfg['row_height'],
+        st.configure('LibCN.Treeview', rowheight=cfg['row_height'],
                      font=(FONT, cfg['base_font']))
-        st.configure('Epic.Treeview.Heading',
+        st.configure('LibCN.Treeview.Heading',
                      font=(FONT, cfg['head_font'], 'bold'),
                      padding=cfg['head_pad'])
         self.tree.column('status', width=cfg['col_status'])
@@ -267,20 +268,20 @@ class App:
         except Exception:
             pass
 
-        st.configure('Epic.Treeview',
+        st.configure('LibCN.Treeview',
                      background=C['surface'],
                      fieldbackground=C['surface'],
                      foreground=C['text'],
                      rowheight=40, borderwidth=0, relief='flat')
-        st.map('Epic.Treeview',
+        st.map('LibCN.Treeview',
                background=[('selected', C['sel'])],
                foreground=[('selected', C['text'])])
-        st.configure('Epic.Treeview.Heading',
+        st.configure('LibCN.Treeview.Heading',
                      background=C['surface2'],
                      foreground=C['text2'],
                      font=(FONT, 11, 'bold'),
                      relief='flat', borderwidth=0, padding=(0, 10))
-        st.map('Epic.Treeview.Heading',
+        st.map('LibCN.Treeview.Heading',
                background=[('active', C['border'])])
 
     # ============================================================ 按钮工厂
@@ -322,16 +323,16 @@ class App:
             text_color=C['text'], anchor='w')
         self.lbl_title.pack(anchor='w')
         self.lbl_sub = ctk.CTkLabel(
-            head_left, text='把 Epic / Steam 游戏库里的英文名换成中文',
+            head_left, text=APP_SUBTITLE,
             font=self.fonts['subtitle'], text_color=C['text2'], anchor='w')
         self.lbl_sub.pack(anchor='w', pady=(2, 0))
 
         # 右侧：平台切换 + 版本号 + 同步词表 / 检查更新
         head_right = ctk.CTkFrame(self.header, fg_color='transparent')
         head_right.grid(row=0, column=1, sticky='ne')
-        self.store_var = tk.StringVar(value='Epic')
+        self.store_var = tk.StringVar(value='Steam')
         self.store_switch = ctk.CTkSegmentedButton(
-            head_right, values=['Epic', 'Steam'], variable=self.store_var,
+            head_right, values=['Steam', 'Epic'], variable=self.store_var,
             command=self.on_store_change, width=136, height=30,
             corner_radius=10, border_width=2,
             fg_color=C['border'], selected_color=C['accent'],
@@ -460,7 +461,7 @@ class App:
         # 窗口变矮时先压缩表格，不会把下面的按钮挤出去。
         self.tree = ttk.Treeview(self.table_frame, columns=cols,
                                  show='headings', selectmode='browse',
-                                 height=2, style='Epic.Treeview')
+                                 height=2, style='LibCN.Treeview')
         for c, text, w, anchor, stretch, minw in (
                 ('status', '状态', 110, 'center', False, 60),
                 ('kind', '类型', 100, 'center', False, 60),
@@ -549,7 +550,8 @@ class App:
 
         # 先 pack 右侧按钮，保证窗口缩小时优先保留按钮，状态文字可被压缩
         self.btn_apply = self._primary_btn(
-            self.bottom, '一键汉化并重启 Epic', self.apply_all)
+            self.bottom, '一键汉化并重启 ' + STORE_LABELS[self.store],
+            self.apply_all)
         self.btn_apply.pack(side='right')
         self._ghost_btn(
             self.bottom, '仅写入（不启动）',
@@ -565,7 +567,7 @@ class App:
         self.msg.configure(text=text)
 
     def on_store_change(self, value):
-        """切换 Epic / Steam 平台"""
+        """切换 Steam / Epic 平台"""
         store = 'steam' if value == 'Steam' else 'epic'
         if store == self.store:
             return
@@ -608,7 +610,9 @@ class App:
         for r in rows:
             t = r['title']
             source = r.get('source') or t
-            zh = lookup.zh(source) or lookup.zh(t)
+            key = r.get('key')
+            zh = (lookup.zh(source, appid=key)
+                  or lookup.zh(t, appid=key))
             if not zh and core.has_cn(t):
                 # 官方中文标题（无法反查英文键）直接显示当前中文名
                 zh = t
@@ -619,6 +623,7 @@ class App:
                 'status': core.status_of(t),
                 'zh': zh or '',
                 'kind': r.get('kind', 'game'),
+                'installed': r.get('installed'),
             })
         self.lookup = lookup
         self.apply_filter()
@@ -631,7 +636,11 @@ class App:
         if msg:
             self.say(msg)
         elif store == 'steam' and not self.rows:
-            self.say('未检测到 Steam 安装或没有已安装游戏')
+            self.say('未检测到 Steam 安装或游戏库缓存')
+        elif store == 'steam':
+            inst = sum(1 for r in self.rows if r.get('installed'))
+            self.say(f'读取完成：Steam 共 {len(self.rows)} 个游戏'
+                     f'（已安装 {inst}，未安装/家庭库 {len(self.rows) - inst}）')
         else:
             self.say('读取完成')
 
@@ -692,7 +701,10 @@ class App:
             self.zh.set('')
             return
         r = self.filtered[int(sel[0])]
-        self.lbl_origin.configure(text=r['title'])
+        suffix = ''
+        if self.store == 'steam':
+            suffix = '（已安装）' if r.get('installed') else '（未安装 / 家庭库）'
+        self.lbl_origin.configure(text=r['title'] + suffix)
         self.zh.set(r['zh'] or r['title'])
 
     # ============================================================ 编辑
@@ -734,7 +746,7 @@ class App:
             return
         del ut[source]
         core.save_user_table(ut)
-        zh = core.Lookup(self.store).zh(source)
+        zh = core.Lookup(self.store).zh(source, appid=r.get('key'))
         if not zh and core.has_cn(r['title']):
             zh = r['title']
         r['zh'] = zh
@@ -888,7 +900,7 @@ class App:
         if not path:
             return
         with open(path, 'w', encoding='utf-8') as fp:
-            fp.write('# 填上中文名后贴进 src/epic_names_cn.py\n\n')
+            fp.write('# 填上中文名后贴进 src/libcn_names_cn.py\n\n')
             for r in todo:
                 fp.write(f'    "{r["title"]}": "",\n')
         self.say(f'已导出 {len(todo)} 项')

@@ -1,11 +1,11 @@
-# Epic 库中文化工具
+# LibCN 库译
 
-把 Epic / Steam 游戏库里的英文名换成中文，两个平台共用一个工具和一份词表，支持手动编辑、批量汉化、备份还原。
+以 **Steam** 为主、同时支持 **Epic** 的游戏库中文名管理工具：把游戏库里的英文名换成中文，两个平台共用一个工具和一份词表，支持手动编辑、批量汉化、备份还原。
 
-![GitHub release](https://img.shields.io/github/v/release/kelecc/epic-cn)
-![GitHub stars](https://img.shields.io/github/stars/kelecc/epic-cn?style=social)
-![GitHub downloads](https://img.shields.io/github/downloads/kelecc/epic-cn/total)
-![License](https://img.shields.io/github/license/kelecc/epic-cn)
+![GitHub release](https://img.shields.io/github/v/release/kelecc/LibCN)
+![GitHub stars](https://img.shields.io/github/stars/kelecc/LibCN?style=social)
+![GitHub downloads](https://img.shields.io/github/downloads/kelecc/LibCN/total)
+![License](https://img.shields.io/github/license/kelecc/LibCN)
 ![Python](https://img.shields.io/badge/python-3.8+-blue)
 
 ## 📸 界面预览
@@ -18,7 +18,7 @@
 
 ## ✨ 特性
 
-- **支持 Epic + Steam**：右上角一键切换平台；Steam 当前处理已安装游戏（`appmanifest_*.acf` 的 `name` 字段），自动扫描多库目录
+- **支持 Steam + Epic（以 Steam 为主）**：打开默认就是 Steam，可在右上角一键切换到 Epic；Steam 读取整个游戏库（已安装 + 未安装 + 家庭库共享），自动扫描多库目录
 - **共用一份词表**：2427 条游戏译名，跨平台英文名差异通过名称归一化（去商标符号 / 版本后缀 / 品牌前缀）+ 别名映射自动匹配，少数平台官方译名不同可单独覆盖
 - **智能识别**：自动区分游戏、DLC、附加内容、引擎
 - **三态显示**：已汉化（绿）、中英混写（黄）、纯英文（红）
@@ -27,27 +27,27 @@
 - **备份还原**：每次写入自动备份，随时可还原
 - **在线同步词表**：自动从仓库同步最新 `data/names.json`，不发新版本也能更新译名（也可手动点「同步词表」）
 - **自动检查更新**：启动时检测 GitHub 新 Release，有更新会弹窗提醒并可一键前往下载（也可手动点「检查更新」）
-- **持久化**：直接修改 Epic 缓存文件，重启电脑后依然有效
+- **持久化**：直接修改 Steam / Epic 本地缓存与清单文件，重启电脑后依然有效
 - **零依赖**：提供打包好的 exe，无需安装 Python
 
 ## 📥 下载
 
 ### 方式一：直接下载 exe（推荐）
 
-前往 [Releases](https://github.com/kelecc/epic-cn/releases) 页面下载最新版本：
+前往 [Releases](https://github.com/kelecc/LibCN/releases) 页面下载最新版本：
 
-- `epic-cn.exe`（约 40 MB）
-- 双击 `epic-cn.exe` 即可运行，**无需安装 Python**
+- `LibCN.zip`（解压后双击 `LibCN.exe`）
+- **无需安装 Python**
 
 ### 方式二：从源码运行
 
 ```bash
 # 克隆仓库
-git clone https://github.com/kelecc/epic-cn.git
-cd epic-cn
+git clone https://github.com/kelecc/LibCN.git
+cd LibCN
 
 # 运行（需要 Python 3.8+）
-python src/epiccn_gui.py
+python src/libcn_gui.py
 ```
 
 ### 方式三：自己打包
@@ -60,33 +60,38 @@ pip install pyinstaller customtkinter
 python build.py
 ```
 
-输出：`dist/epic-cn/epic-cn.exe` 与 `dist/epic-cn.zip`
+输出：`dist/LibCN/LibCN.exe` 与 `dist/LibCN.zip`
 
 ## 🚀 快速开始
 
 ### 使用 exe 版本
 
-1. 下载 `epic-cn.zip`，解压后双击 `epic-cn\epic-cn.exe`
-2. 在右上角选择 **Epic** 或 **Steam**
-3. 点击 **"一键汉化并重启 Epic / Steam"**
+1. 下载 `LibCN.zip`，解压后双击 `LibCN\LibCN.exe`
+2. 默认进入 **Steam**，也可以点击右上角切换到 **Epic**
+3. 点击 **"一键汉化并重启 Steam / Epic"**
 4. 等待自动完成
 5. 打开对应平台查看效果
 
 ### 使用源码版本
 
 ```bash
-python src/epiccn_gui.py
+python src/libcn_gui.py
 ```
 
 ### 使用命令行
 
 ```bash
+# Steam
+python src/patch_steam.py --apply --launch
+
+# Epic
 python src/patch_cache.py --apply
 ```
 
 ### 使用 Windows 快捷方式
 
-双击 `一键汉化 Epic.bat`
+- Steam：双击 `一键汉化Steam.bat` 或 `启动Steam并汉化.bat`
+- Epic：双击 `一键汉化Epic.bat` 或 `启动Epic并汉化.bat`
 
 ## 📖 使用说明
 
@@ -106,7 +111,7 @@ python src/patch_cache.py --apply
 2. 下方编辑区会显示原名和当前中文名
 3. 修改中文名输入框
 4. 点击 **"保存"** 或按回车
-5. 点击 **"一键汉化并重启 Epic"** 写入缓存
+5. 点击 **"一键汉化并重启 Steam"**（或切换到 Epic 后写入）
 
 ### 导出未汉化清单
 
@@ -117,7 +122,7 @@ python src/patch_cache.py --apply
     "另一个游戏": "",
 ```
 
-填上中文名后，贴进 `src/epic_names_cn.py` 即可扩充词表。
+填上中文名后，贴进 `src/libcn_names_cn.py` 即可扩充词表。
 
 ### 还原备份
 
@@ -138,7 +143,9 @@ Epic 客户端把库数据缓存在本地：
 
 工具修改 `catalog-cache.json` 里每条的 `item.title`，Epic 启动时读缓存，中文名就生效。
 
-Steam 已安装游戏的名字来自各库目录 `steamapps\appmanifest_<appid>.acf` 的 `"name"` 字段（库目录从 `libraryfolders.vdf` 读取）。工具只替换这个字段并全程备份，未安装游戏依赖的二进制 `appinfo.vdf` 暂不处理。
+Steam 游戏名来自两处（写入前都会备份，Steam 需先退出）：
+- **已安装游戏**：各库目录 `steamapps\appmanifest_<appid>.acf` 的 `"name"` 字段（库目录从 `libraryfolders.vdf` 读取）
+- **未安装 / 家庭库游戏**：`appcache\appinfo\appinfo_XX.vdf` 分片缓存里 `common.name` 字段（新版 0x0756442a 二进制格式，工具会按原格式重建分片并更新校验和；只改 Game 类型条目的名字）
 
 ### 名称匹配
 
@@ -162,21 +169,23 @@ Steam 已安装游戏的名字来自各库目录 `steamapps\appmanifest_<appid>.
 
 1. `user_names.json` —— 你在工具里手动填的（最高优先）
 2. 平台专属覆盖（`src/name_aliases.py` 的 `OVERRIDES` / 在线词表里的 `overrides`）
-3. 在线同步的 `data/names.json`（`%LOCALAPPDATA%\epic-cn\synced_names.json`，24 小时自动检查一次，可在右上角手动「同步词表」）
-4. `src/epic_names_cn.py` + `popular_names.py` —— 内置词表（2427 条，社区通行译名）
+3. 在线同步的 `data/names.json`（`%LOCALAPPDATA%\LibCN\synced_names.json`，24 小时自动检查一次，可在右上角手动「同步词表」）
+4. `src/libcn_names_cn.py` + `popular_names.py` —— 内置词表（2427 条，社区通行译名）
 
 在线词表 JSON 含 `names`（英文名 -> 中文名）、`aliases`（跨平台英文名变体 -> 规范英文名）、`overrides`（按平台覆盖译名），由 `python export_names.py` 从仓库源码导出。
 
 ## 📁 项目结构
 
 ```
-epic-cn/
+LibCN/
 ├── src/
-│   ├── epiccn_core.py      # 公共层 + Epic 逻辑（词表归一化/别名、读写、类型识别）
+│   ├── libcn_core.py       # 公共层 + Epic 逻辑（词表归一化/别名、读写、类型识别）
 │   ├── steam_store.py      # Steam 逻辑（定位库目录、读写 appmanifest、备份还原）
-│   ├── epiccn_gui.py       # 图形界面（Epic / Steam 切换）
-│   ├── epiccn_update.py    # 更新检查 + 在线词表同步
-│   ├── epic_names_cn.py    # 内置词表（2427 条）
+│   ├── steam_appinfo.py    # Steam appinfo 分片缓存解析/重建（未安装与家庭库游戏名）
+│   ├── steam_appid_cn.py   # Steam 官方/社区中文名补充（appid -> 中文名）
+│   ├── libcn_gui.py        # 图形界面（默认 Steam，可切换 Epic）
+│   ├── libcn_update.py     # 更新检查 + 在线词表同步
+│   ├── libcn_names_cn.py   # 内置词表（2427 条）
 │   ├── popular_names.py    # 热门游戏补充词表
 │   ├── name_aliases.py     # 跨平台英文名别名 / 平台专属译名覆盖
 │   ├── patch_cache.py      # 命令行版写入脚本
@@ -187,9 +196,13 @@ epic-cn/
 │   ├── gui-screenshot.png  # 界面截图
 │   └── epic-library-screenshot.png  # Epic 库汉化效果
 ├── backups/                # Epic 自动备份目录
-├── backups_steam/          # Steam 自动备份目录
+├── backups_steam/          # Steam 自动备份目录（清单 + appinfo 分片）
+├── steam_sources.json      # Steam 原始英文名记录（appid -> 英文名）
 ├── user_names.json         # 用户手动填写的译名
-├── 一键汉化 Epic.bat       # Windows 快捷启动
+├── 一键汉化Steam.bat       # Steam 快捷启动
+├── 启动Steam并汉化.bat     # Steam 快捷启动（启动后提示）
+├── 一键汉化Epic.bat        # Epic 快捷启动
+├── 启动Epic并汉化.bat      # Epic 快捷启动（启动后提示）
 ├── LICENSE                 # MIT 许可证
 └── README.md               # 本文件
 ```
@@ -200,7 +213,7 @@ epic-cn/
 
 ### 添加新游戏译名
 
-编辑 `src/epic_names_cn.py`，按格式添加：
+编辑 `src/libcn_names_cn.py`，按格式添加：
 
 ```python
     "游戏英文名": "中文名",
@@ -214,12 +227,24 @@ epic-cn/
 
 ## ⚠️ 注意事项
 
+- **必须完全退出 Steam / Epic**：写入前工具会自动关闭对应平台，如果失败请手动退出
+- **Steam 元数据同步**：Steam 全量同步元数据时可能把个别名字冲回英文，重新点一次写入即可
 - **必须完全退出 Epic**：写入前工具会自动关闭 Epic，如果失败请手动退出
 - **联网同步可能覆盖**：Epic 联网同步 catalog 时可能把缓存覆盖回英文，再跑一次工具即可
 - **换账号需重新运行**：`catalog-cache.json` 是全局文件，换账号后 Epic 会重新拉取，需要再跑一次工具
 - **仅修改本地缓存**：不会影响你的 Epic 账号、游戏存档、云同步等
 
 ## 📝 更新日志
+
+### v1.0.6 (2026-12-18)
+
+- 项目更名：**LibCN 库译**（英文名 LibCN，中文名 库译）
+- 默认进入 Steam，平台切换改为 Steam 在左、Epic 在右
+- Steam 支持整个游戏库：已安装 + 未安装 + 家庭库共享（解析 appinfo 分片缓存）
+- 修复 appinfo 写入缺少 sortas / name_localized.schinese 及 CRC32 导致 Steam 不生效的问题
+- 修复手动译名对已有中文名/工具类应用（如 Godot Engine）不生效的问题
+- 补充 Steam 官方/社区中文名（按 appid 兜底），升级图标资源
+- 新增 Steam 命令行脚本与 `一键汉化Steam.bat` / `启动Steam并汉化.bat`
 
 ### v1.0.0 (2026-12-15)
 
@@ -241,4 +266,4 @@ epic-cn/
 ---
 
 **作者**：可乐  
-**最后更新**：2026-12-15
+**最后更新**：2026-12-18

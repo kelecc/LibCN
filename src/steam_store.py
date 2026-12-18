@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Steam 库中文化 —— 核心层（只处理已安装游戏）
+LibCN 库译 —— Steam 核心层（整个库：已安装 + 未安装 / 家庭库）
 
-每个已安装游戏在 steamapps/appmanifest_<appid>.acf 里有 "name" 字段，
-Steam 库界面显示的名字就来自这里。本模块只替换这一个字段，写入前全程备份。
-未安装游戏的 appinfo.vdf 是二进制缓存，风险高，暂不处理。
+- 已安装游戏：改 steamapps/appmanifest_<appid>.acf 的 "name" 字段
+- 未安装 / 家庭库游戏：改 appcache/appinfo/appinfo_XX.vdf 里的 common.name
+两个位置写入前都会备份到 backups_steam/<时间>/，可一键还原。
 """
 import json
 import os
@@ -14,7 +14,8 @@ import subprocess
 import sys
 import time
 
-import epiccn_core as core
+import libcn_core as core
+import steam_appinfo
 
 ROOT = core.ROOT
 BACKUP_ROOT = os.path.join(ROOT, 'backups_steam')
@@ -196,12 +197,46 @@ def save_sources(d):
 # ------------------------------------------------------------ 读取
 
 def read_all():
-    """返回已安装 Steam 游戏：[{key(appid), title, source, kind, ...}]"""
-    if not find_steam_dir():
+    """
+    返回 Steam 游戏库（已安装 + 未安装 + 家庭库共享）：
+    [{key(appid), title, source, kind, installed, ...}]
+    """
+    steam_dir = find_steam_dir()
+    if not steam_dir:
         return []
     sources = load_sources()
+    manifests = _read_manifests(steam_dir)
+    manifest_ids = set()
+    for it in manifests:
+        try:
+            manifest_ids.add(int(it['appid']))
+        except ValueError:
+            pass
+    apps = steam_appinfo.read_apps(steam_dir)
     rows = []
-    for it in _read_manifests():
+
+    # 1) 未安装 / 家庭库：来自 appinfo 缓存，只保留游戏类型
+    for appid, info in apps.items():
+        if appid in manifest_ids:
+            continue
+        if info.get('type') not in ('Game', 'game'):
+            continue
+        name = info['name']
+        if core.has_cn(name):
+            source = sources.get(str(appid)) or name
+        else:
+            source = name
+        rows.append({
+            'key': appid,
+            'title': name,
+            'source': source,
+            'libTitle': name,
+            'kind': 'game',
+            'installed': False,
+        })
+
+    # 2) 已安装：来自 appmanifest
+    for it in manifests:
         name, appid = it['name'], it['appid']
         # 清单里已经是中文（之前写入过）时，用记录下来的英文原名继续查词表
         if core.has_cn(name):
@@ -214,6 +249,7 @@ def read_all():
             'source': source,
             'libTitle': name,
             'kind': 'game',
+            'installed': True,
             'path': it['path'],
         })
     return rows
@@ -233,8 +269,8 @@ def _replace_name(text, new_name):
         text, count=1)
 
 
-def backup_current(items):
-    """备份所有 appmanifest 文件到 backups_steam/<时间>/，返回备份目录"""
+def backup_current(items, appinfo_files=None):
+    """备份 appmanifest 与将要修改的 appinfo 分片到 backups_steam/<时间>/，返回备份目录"""
     bkdir = os.path.join(BACKUP_ROOT, time.strftime('%Y%m%d_%H%M%S'))
     if os.path.exists(bkdir):
         i = 1
@@ -242,11 +278,18 @@ def backup_current(items):
             i += 1
         bkdir = f'{bkdir}_{i}'
     os.makedirs(bkdir, exist_ok=True)
-    info = {}
+    info = {'manifests': {}, 'appinfo': []}
     for it in items:
         fn = os.path.basename(it['path'])
         shutil.copy2(it['path'], os.path.join(bkdir, fn))
-        info[fn] = it['path']
+        info['manifests'][fn] = it['path']
+    if appinfo_files:
+        adir = os.path.join(bkdir, 'appinfo')
+        os.makedirs(adir, exist_ok=True)
+        for p in appinfo_files:
+            fn = os.path.basename(p)
+            shutil.copy2(p, os.path.join(adir, fn))
+            info['appinfo'].append(fn)
     with open(os.path.join(bkdir, 'backup_info.json'), 'w',
               encoding='utf-8') as fp:
         json.dump(info, fp, ensure_ascii=False, indent=1)
@@ -255,30 +298,81 @@ def backup_current(items):
 
 def apply_to_manifests(lookup=None, progress=None):
     """
-    把词表写进所有已安装游戏的 appmanifest。
-    返回 (改写数, 未匹配列表, 备份目录)
+    把词表写进 Steam 游戏库：
+      - 已安装游戏：appmanifest 的 name 字段
+      - 未安装 / 家庭库游戏：appinfo 缓存里 common.name（只改 Game 类型）
+    返回 (改写条目数, 未匹配列表, 备份目录)
     """
     if lookup is None:
         lookup = core.Lookup('steam')
-    if not find_steam_dir():
+    steam_dir = find_steam_dir()
+    if not steam_dir:
         return 0, [], ''
-    items = _read_manifests()
-    if not items:
-        return 0, [], ''
-    bkdir = backup_current(items)
+    items = _read_manifests(steam_dir)
+    shard_items = steam_appinfo.load_shards(steam_dir)
 
-    n = 0
-    missed = []
+    # 先算出已安装游戏的目标译名；同一 appid 也用于同步 appinfo 缓存
     sources = load_sources()
-    changed_sources = False
-    total = len(items)
-    for i, it in enumerate(items):
+    manifest_rows = []
+    manifest_zh = {}
+    for it in items:
         name, appid = it['name'], it['appid']
-        if core.has_cn(name):
-            en = sources.get(appid) or name
-        else:
-            en = name
-        zh = lookup.zh(en)
+        en = (sources.get(appid) or name) if core.has_cn(name) else name
+        zh = lookup.zh(en, appid=appid)
+        manifest_rows.append((it, en, zh))
+        try:
+            manifest_zh[int(appid)] = zh
+        except (TypeError, ValueError):
+            pass
+
+    # 先算出 appinfo 需要改哪些名称。
+    # 注意：
+    # - 当前名已经是中文时也要检查，用户为它保存过手动译名时要能覆盖；
+    # - 已安装应用的 appinfo 名称可能和清单名不同（如 Godot / Godot Engine），
+    #   直接沿用清单按 appid 算出的译名；
+    # - 非游戏类型（工具/应用）默认保留英文，只有用户手动改过才改。
+    plan = []
+    missed = []
+    for item in shard_items:
+        sh = item['shard']
+        for rec in sh['records']:
+            typ = steam_appinfo.get_type(sh, rec)
+            name = steam_appinfo.get_name(sh, rec)
+            if not name:
+                continue
+            appid = rec['appid']
+            appid_str = str(appid)
+            zh = manifest_zh.get(appid) or ''
+            if not zh and typ in ('Game', 'game'):
+                prev = sources.get(appid_str)
+                if prev and core.has_cn(name):
+                    zh = lookup.zh(prev, appid=appid)
+                if not zh:
+                    if core.has_cn(name):
+                        zh = lookup.manual_zh(name)
+                    else:
+                        zh = lookup.zh(name, appid=appid)
+            if not zh and typ not in ('Game', 'game'):
+                zh = lookup.manual_zh(name)
+            if zh and zh != name:
+                plan.append((item, rec, name, zh))
+            elif (typ in ('Game', 'game') and not core.has_cn(name)
+                  and core.status_of(name) != 'zh'):
+                missed.append(name)
+
+    if not items and not plan:
+        return 0, [], ''
+    changed_files = sorted({item['path'] for item, _, _, _ in plan})
+    bkdir = backup_current(items, changed_files)
+
+    changed_ids = set()
+    changed_sources = False
+    total_steps = max(1, len(items) + len(plan))
+    step = 0
+
+    # 1) 已安装游戏：改写 appmanifest
+    for it, en, zh in manifest_rows:
+        name, appid = it['name'], it['appid']
         if en and not core.has_cn(en) and sources.get(appid) != en:
             sources[appid] = en
             changed_sources = True
@@ -289,14 +383,38 @@ def apply_to_manifests(lookup=None, progress=None):
                 with open(tmp, 'w', encoding='utf-8', newline='') as fp:
                     fp.write(new_text)
                 os.replace(tmp, it['path'])
-                n += 1
+                changed_ids.add(str(appid))
         elif not zh and core.status_of(name) != 'zh':
             missed.append(name)
+        step += 1
         if progress:
-            progress(i + 1, total)
+            progress(step, total_steps)
+
+    # 2) 未安装 / 家庭库游戏：改写 appinfo 分片缓存里的 common.name
+    touched = set()
+    for item, rec, old_name, zh in plan:
+        if steam_appinfo.set_name(item['shard'], rec, zh):
+            appid = str(rec['appid'])
+            if old_name and not sources.get(appid):
+                sources[appid] = old_name
+                changed_sources = True
+            changed_ids.add(appid)
+            touched.add(item['path'])
+        step += 1
+        if progress:
+            progress(step, total_steps)
+    for item in shard_items:
+        if item['path'] not in touched:
+            continue
+        data = steam_appinfo.encode_shard(item['shard'])
+        tmp = item['path'] + '.tmp'
+        with open(tmp, 'wb') as fp:
+            fp.write(data)
+        os.replace(tmp, item['path'])
+
     if changed_sources:
         save_sources(sources)
-    return n, sorted(set(missed)), bkdir
+    return len(changed_ids), sorted(set(missed)), bkdir
 
 
 def list_backups():
@@ -309,7 +427,7 @@ def list_backups():
 
 
 def restore_backup(bkdir):
-    """从备份目录还原 appmanifest 文件"""
+    """从备份目录还原 appmanifest 与 appinfo 分片"""
     if steam_running():
         return False, 'Steam 正在运行，请先退出'
     info = {}
@@ -319,12 +437,18 @@ def restore_backup(bkdir):
             info = json.load(open(p, encoding='utf-8'))
     except Exception:
         info = {}
+    if isinstance(info.get('manifests'), dict):
+        manifest_info = info['manifests']
+        appinfo_list = info.get('appinfo') or []
+    else:
+        manifest_info = info
+        appinfo_list = []
     n = 0
     for fn in os.listdir(bkdir):
         if fn == 'backup_info.json' or not fn.lower().endswith('.acf'):
             continue
         src = os.path.join(bkdir, fn)
-        target = info.get(fn)
+        target = manifest_info.get(fn)
         if not target or not os.path.isdir(os.path.dirname(target)):
             # 游戏库目录可能被移动过：按 appid 重新找当前位置
             m = re.match(r'appmanifest_(\d+)\.acf$', fn, re.I)
@@ -337,4 +461,14 @@ def restore_backup(bkdir):
         if target:
             shutil.copy2(src, target)
             n += 1
-    return n > 0, f'已还原 {n} 个清单文件'
+    adir_src = os.path.join(bkdir, 'appinfo')
+    steam_dir = find_steam_dir()
+    if appinfo_list and steam_dir and os.path.isdir(adir_src):
+        adir_dst = os.path.join(steam_dir, 'appcache', 'appinfo')
+        if os.path.isdir(adir_dst):
+            for fn in appinfo_list:
+                src = os.path.join(adir_src, fn)
+                if os.path.isfile(src):
+                    shutil.copy2(src, os.path.join(adir_dst, fn))
+                    n += 1
+    return n > 0, f'已还原 {n} 个文件'

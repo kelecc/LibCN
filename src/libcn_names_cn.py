@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Epic 库中文名对照表：英文原名 -> 中文名
+"""LibCN 词表：英文原名 -> 中文名
 
-优先使用社区通行译名，与 Steam 那套保持一致。
+优先使用社区通行译名，Steam / Epic 共用。
 """
 
-EPIC_CN = {
+NAMES_CN = {
     "A Game Of Thrones: The Board Game Digital Edition": "权力的游戏：桌游数字版",
     "A Plague Tale: Innocence": "瘟疫传说：无罪",
     "ARK: Survival Evolved": "方舟：生存进化",

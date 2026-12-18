@@ -23,6 +23,6 @@ echo.
 echo  [2/2] Starting Epic...
 start "" "%LOCALAPPDATA%\Epic Games\Launcher\EpicGamesLauncher.exe"
 echo.
-echo  [OK] Done. To edit names manually, run epiccn_gui.py
+echo  [OK] Done. To edit names manually, run libcn_gui.py
 timeout /t 4 /nobreak >nul
 exit /b 0

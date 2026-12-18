@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """热门游戏补充词表（Epic 平台常见大作）
 
-合并时自动去重：与 epic_names_cn.py 里已有词条归一化后相同的会跳过。
+合并时自动去重：与 libcn_names_cn.py 里已有词条归一化后相同的会跳过。
 """
 import re
 

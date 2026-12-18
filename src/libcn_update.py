@@ -12,13 +12,13 @@ import re
 import time
 import urllib.request
 
-REPO = 'kelecc/epic-cn'
+REPO = 'kelecc/LibCN'
 APP_VERSION = '1.0.6'
 BRANCH = 'main'
 
 # 同步下来的词表和状态放在用户可写目录（程序装在 Program Files 下时也能写）
 DATA_DIR = os.path.join(
-    os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'epic-cn')
+    os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
 NAMES_FILE = os.path.join(DATA_DIR, 'synced_names.json')
 STATE_FILE = os.path.join(DATA_DIR, 'state.json')
 
@@ -39,7 +39,7 @@ class UpdateError(Exception):
 
 def _get(url, timeout=TIMEOUT):
     req = urllib.request.Request(url, headers={
-        'User-Agent': 'epic-cn-app/' + APP_VERSION,
+        'User-Agent': 'LibCN-app/' + APP_VERSION,
         'Accept': 'application/vnd.github+json, application/json, */*',
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -245,9 +245,9 @@ def sync_names(force=False):
     # 统计相对内置词表新增了多少条
     added = 0
     try:
-        from epic_names_cn import EPIC_CN
+        from libcn_names_cn import NAMES_CN
         from popular_names import norm
-        have = {norm(k) for k in EPIC_CN}
+        have = {norm(k) for k in NAMES_CN}
         added = sum(1 for k in names if norm(k) not in have)
     except Exception:
         added = 0

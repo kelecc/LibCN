@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Epic 库中文化 —— 命令行版
+"""LibCN 库译 —— Epic 命令行版
 
-与图形界面共用 epiccn_core 的读写逻辑：
+与图形界面共用 libcn_core 的读写逻辑：
   catalog-cache.json   界面实际读的标题（全局）
   library-cache.json   库条目记录（分账号）
 
@@ -15,7 +15,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import epiccn_core as core
+import libcn_core as core
 
 
 def main():
@@ -62,7 +62,7 @@ def main():
             print(f'  ... 另有 {len(uniq) - 25} 个')
         out = os.path.join(core.ROOT, '未匹配清单.txt')
         with open(out, 'w', encoding='utf-8') as fp:
-            fp.write('# 这些游戏词表里没有，把中文名加进 epic_names_cn.py 或 user_names.json 即可\n')
+            fp.write('# 这些游戏词表里没有，把中文名加进 libcn_names_cn.py 或 user_names.json 即可\n')
             fp.write('# 格式："英文名": "中文名",\n\n')
             for t in uniq:
                 fp.write(f'    "{t}": "",\n')
