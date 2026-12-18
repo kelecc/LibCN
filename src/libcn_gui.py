@@ -22,6 +22,9 @@ import steam_store
 
 APP_TITLE = 'LibCN 库译'
 APP_SUBTITLE = '把 Steam / Epic 游戏库里的英文名换成中文'
+AUTHOR = '可乐'
+AUTHOR_QQ = '22256514'
+REPO_URL = 'https://github.com/kelecc/LibCN'
 STORE_LABELS = {'epic': 'Epic', 'steam': 'Steam'}
 
 ctk.set_appearance_mode('light')
@@ -219,6 +222,9 @@ class App:
                            (self.bottom, 'bottom_pad')):
             left, top, right, bottom = cfg[key]
             frame.pack_configure(padx=(left, right), pady=(top, bottom))
+        self.footer.pack_configure(
+            padx=(cfg['pad_x'], cfg['pad_x']),
+            pady=(0, 10 if mode == 'normal' else 6))
 
         # 卡片内边距
         cx, cy = cfg['edit_card_pad']
@@ -561,6 +567,18 @@ class App:
                         self.restore).pack(side='right', padx=(0, 10))
         self.prog.pack(side='right', padx=(0, 16))
         self.msg.pack(side='left', fill='x', expand=True)
+
+        # ---------- 页脚：作者与仓库 ----------
+        self.footer = ctk.CTkFrame(self.root, fg_color='transparent')
+        self.footer.pack(fill='x')
+        self.lbl_footer = ctk.CTkLabel(
+            self.footer,
+            text=f'作者：{AUTHOR}   |   QQ：{AUTHOR_QQ}   |   仓库：{REPO_URL}',
+            font=self.fonts['subtitle'], text_color=C['text3'], anchor='w')
+        self.lbl_footer.pack(anchor='w')
+        self.lbl_footer.bind('<Button-1>',
+                             lambda _e: webbrowser.open(REPO_URL))
+        self.lbl_footer.configure(cursor='hand2')
 
     # ============================================================ 数据
     def say(self, text):
