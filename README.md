@@ -24,6 +24,8 @@
 - **手动编辑**：双击任意条目即可修改中文名
 - **一键汉化**：自动关闭 Epic → 写入缓存 → 重新启动
 - **备份还原**：每次写入自动备份，随时可还原
+- **在线同步词表**：自动从仓库同步最新 `data/names.json`，不发新版本也能更新译名（也可手动点「同步词表」）
+- **自动检查更新**：启动时检测 GitHub 新 Release，有更新会弹窗提醒并可一键前往下载（也可手动点「检查更新」）
 - **持久化**：直接修改 Epic 缓存文件，重启电脑后依然有效
 - **零依赖**：提供打包好的 exe，无需安装 Python
 
@@ -51,13 +53,13 @@ python src/epiccn_gui.py
 
 ```bash
 # 安装依赖
-pip install pyinstaller
+pip install pyinstaller customtkinter
 
-# 打包成 exe
+# 打包成 exe（会顺带导出 data/names.json 在线词表）
 python build.py
 ```
 
-输出：`dist/Epic 库中文化工具.exe`
+输出：`dist/epic-cn/epic-cn.exe` 与 `dist/epic-cn.zip`
 
 ## 🚀 快速开始
 

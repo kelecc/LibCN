@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import ttk, messagebox, filedialog
 
 import customtkinter as ctk
@@ -16,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import epiccn_core as core
+import epiccn_update as upd
 
 APP_TITLE = 'Epic 库中文化工具'
 
@@ -108,6 +110,9 @@ class App:
         self._primary_btns = []
         self._stat_nums = []
         self._stat_labels = []
+        self._syncing_names = False
+        self._checking_update = False
+        self._keep_msg = None
 
         self._init_fonts()
         self._init_geometry()
@@ -116,6 +121,8 @@ class App:
         self._apply_mode(self.mode)
         self.root.bind('<Configure>', self._on_resize)
         self.refresh()
+        # 启动 3 秒后在后台自动检查更新 / 同步在线词表（不阻塞界面）
+        self.root.after(3000, self._auto_online)
 
     # ============================================================ 字体
     def _init_fonts(self):
@@ -302,15 +309,31 @@ class App:
         # ---------- 顶部标题区 ----------
         self.header = ctk.CTkFrame(self.root, fg_color='transparent')
         self.header.pack(fill='x')
+        self.header.columnconfigure(0, weight=1)
 
+        # 左侧：标题 + 副标题
+        head_left = ctk.CTkFrame(self.header, fg_color='transparent')
+        head_left.grid(row=0, column=0, sticky='w')
         self.lbl_title = ctk.CTkLabel(
-            self.header, text=APP_TITLE, font=self.fonts['title'],
+            head_left, text=APP_TITLE, font=self.fonts['title'],
             text_color=C['text'], anchor='w')
         self.lbl_title.pack(anchor='w')
         self.lbl_sub = ctk.CTkLabel(
-            self.header, text='把 Epic 游戏库里的英文名换成中文',
+            head_left, text='把 Epic 游戏库里的英文名换成中文',
             font=self.fonts['subtitle'], text_color=C['text2'], anchor='w')
         self.lbl_sub.pack(anchor='w', pady=(2, 0))
+
+        # 右侧：版本号 + 同步词表 / 检查更新
+        head_right = ctk.CTkFrame(self.header, fg_color='transparent')
+        head_right.grid(row=0, column=1, sticky='ne')
+        self.lbl_ver = ctk.CTkLabel(
+            head_right, text='v' + upd.APP_VERSION,
+            font=self.fonts['subtitle'], text_color=C['text3'])
+        self.lbl_ver.pack(side='left', padx=(0, 4))
+        self._ghost_btn(head_right, '同步词表',
+                        self.on_sync_names).pack(side='left')
+        self._ghost_btn(head_right, '检查更新',
+                        self.on_check_update).pack(side='left', padx=(8, 0))
 
         # ---------- 统计卡片 ----------
         self.stats = ctk.CTkFrame(self.root, fg_color='transparent')
@@ -570,7 +593,8 @@ class App:
             n[k] = sum(1 for r in self.rows if r['status'] == k)
         for k, v in self.stat_cards.items():
             v.set(str(n[k]))
-        self.say('读取完成')
+        msg, self._keep_msg = self._keep_msg, None
+        self.say(msg or '读取完成')
 
     def apply_filter(self):
         q = self.search_entry.get().strip().lower()
@@ -795,6 +819,145 @@ class App:
                 fp.write(f'    "{r["title"]}": "",\n')
         self.say(f'已导出 {len(todo)} 项')
         messagebox.showinfo('完成', f'已导出 {len(todo)} 项')
+
+    # ============================================================ 在线：词表同步 / 更新检查
+    def _auto_online(self):
+        """启动后台线程：同步词表 + 检查新版本（静默进行，失败不打扰）"""
+        threading.Thread(target=self._auto_online_work, daemon=True).start()
+
+    def _auto_online_work(self):
+        # 1) 在线词表（24 小时内只查一次）
+        try:
+            if upd.names_check_due():
+                res = upd.sync_names(force=False)
+                if res.get('status') == 'updated':
+                    self.root.after(
+                        0, lambda r=res: self._after_names_sync(r, auto=True))
+        except Exception:
+            pass
+        # 2) 新版本检查（24 小时内只查一次）
+        try:
+            if upd.release_check_due():
+                rel = upd.check_latest_release()
+                upd.mark_release_checked()
+                if upd.is_newer(rel.get('tag', '')):
+                    self.root.after(
+                        0, lambda r=rel: self._show_update_dialog(r))
+        except Exception:
+            pass
+
+    def on_sync_names(self):
+        """手动强制同步在线词表"""
+        if self._syncing_names:
+            return
+        self._syncing_names = True
+        self.say('正在同步在线词表…')
+
+        def work():
+            res = upd.sync_names(force=True)
+            self.root.after(0, lambda: self._after_names_sync(res, False))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_names_sync(self, res, auto):
+        self._syncing_names = False
+        st = res.get('status')
+        msg = res.get('message') or ''
+        if st == 'updated':
+            # 同步成功：重新读库，让新译名立刻显示在表格里
+            self._keep_msg = msg
+            self.refresh()
+            if not auto:
+                messagebox.showinfo('同步词表', msg)
+        elif st == 'latest':
+            self.say(msg)
+            if not auto:
+                messagebox.showinfo('同步词表', msg)
+        elif st == 'error':
+            self.say(msg or '词表同步失败')
+            if not auto:
+                messagebox.showwarning('同步词表', msg or '词表同步失败')
+
+    def on_check_update(self):
+        """手动检查 GitHub Release 是否有新版本"""
+        if self._checking_update:
+            return
+        self._checking_update = True
+        self.say('正在检查更新…')
+
+        def work():
+            try:
+                rel = upd.check_latest_release()
+                upd.mark_release_checked()
+                self.root.after(0, lambda: self._after_check_update(rel, ''))
+            except Exception as e:
+                self.root.after(
+                    0, lambda e=e: self._after_check_update(None, str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_check_update(self, rel, err):
+        self._checking_update = False
+        if err or not rel:
+            self.say('检查更新失败')
+            messagebox.showwarning('检查更新', '检查更新失败：\n' + (err or '未知错误'))
+            return
+        tag = rel.get('tag', '')
+        if upd.is_newer(tag):
+            self.say('发现新版本 ' + tag)
+            self._show_update_dialog(rel)
+        else:
+            msg = '当前已是最新版本（v%s）' % upd.APP_VERSION
+            self.say(msg)
+            messagebox.showinfo('检查更新', msg)
+
+    def _show_update_dialog(self, rel):
+        """发现新版本弹窗：显示更新说明 + 前往下载（打开发布页）"""
+        tag = rel.get('tag', '')
+        dlg = ctk.CTkToplevel(self.root)
+        dlg.title('发现新版本')
+        dlg.transient(self.root)
+        dlg.configure(fg_color=C['bg'])
+        dlg.resizable(False, False)
+        w, h = 480, 400
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f'{w}x{h}+{max(0, x)}+{max(0, y)}')
+
+        head_font = ctk.CTkFont(family=FONT, size=16, weight='bold')
+        ctk.CTkLabel(dlg, text='发现新版本 ' + tag, font=head_font,
+                     text_color=C['text'], anchor='w').pack(
+            anchor='w', padx=28, pady=(24, 4))
+        ctk.CTkLabel(dlg,
+                     text='当前版本 v%s   →   最新版本 %s'
+                          % (upd.APP_VERSION, tag),
+                     font=self.fonts['base'], text_color=C['text2'],
+                     anchor='w').pack(anchor='w', padx=28)
+
+        body = (rel.get('body') or '').strip() or '（该版本没有填写更新说明）'
+        tb = ctk.CTkTextbox(dlg, fg_color=C['surface'], border_width=1,
+                            border_color=C['border'], corner_radius=10,
+                            text_color=C['text'], font=self.fonts['base'],
+                            wrap='word')
+        tb.pack(fill='both', expand=True, padx=28, pady=(14, 0))
+        tb.insert('1.0', body)
+        tb.configure(state='disabled')
+
+        def open_page():
+            url = rel.get('html_url') or ''
+            if url:
+                webbrowser.open(url)
+            dlg.destroy()
+
+        bt = ctk.CTkFrame(dlg, fg_color='transparent')
+        bt.pack(fill='x', padx=28, pady=(14, 20))
+        self._primary_btn(bt, '前往下载', open_page, register=False).pack(
+            side='right')
+        self._ghost_btn(bt, '稍后再说', dlg.destroy, register=False).pack(
+            side='right', padx=(0, 10))
+
+        dlg.update_idletasks()
+        dlg.grab_set()
 
 
 def main():

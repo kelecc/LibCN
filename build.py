@@ -32,6 +32,11 @@ print("Epic 库中文化工具 - 打包脚本")
 print("=" * 60)
 print()
 
+# 先把最新词表导出成 data/names.json（客户端在线同步用的数据文件）
+print("导出在线词表 data/names.json ...")
+subprocess.run([sys.executable, os.path.join(HERE, "export_names.py")], check=True)
+print()
+
 # 检查 PyInstaller
 try:
     import PyInstaller
@@ -91,6 +96,7 @@ cmd = [
     "--hidden-import", "tkinter.messagebox",
     "--hidden-import", "tkinter.filedialog",
     "--hidden-import", "epiccn_core",
+    "--hidden-import", "epiccn_update",
     "--hidden-import", "epic_names_cn",
     "--hidden-import", "popular_names",
     # customtkinter 里可选导入的 PIL 用不到，顺带排除被它牵连进来的大包，控制体积
@@ -142,6 +148,11 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
             full = os.path.join(root, f)
             arcname = os.path.relpath(full, "dist")
             zf.write(full, arcname)
+
+# 在线词表数据文件也放到 dist 根目录，方便作为 Release 资产上传
+names_data = os.path.join(HERE, "data", "names.json")
+if os.path.exists(names_data):
+    shutil.copy2(names_data, os.path.join("dist", "names.json"))
 
 # 还原用户备份（不放进 zip 分发包）
 restore_backups()

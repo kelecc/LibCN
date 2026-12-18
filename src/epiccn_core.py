@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import sys
 
+import epiccn_update
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 源码运行时项目根目录是 src 的上一级；
 # PyInstaller(on edir) 运行时资源/配置/备份应位于 exe 同级目录，
@@ -169,9 +171,18 @@ def save_user_table(d):
         json.dump(d, fp, ensure_ascii=False, indent=1)
 
 
+def load_remote_table():
+    """在线同步下来的词表（没有同步过时为空）"""
+    try:
+        return epiccn_update.load_remote_table()
+    except Exception:
+        return {}
+
+
 def full_table():
-    """合并词表：用户表优先"""
+    """合并词表：用户手动表 > 在线同步表 > 内置词表"""
     t = load_base_table()
+    t.update(load_remote_table())
     t.update(load_user_table())
     return t
 
