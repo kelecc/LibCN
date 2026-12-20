@@ -1165,6 +1165,7 @@ NAMES_CN = {
     "Red Dead Redemption 2: Ultimate Edition": "荒野大镖客 2 终极版",
     "Redfall": "红霞岛",
     "Repo": "R.E.P.O.",
+    "Resident Evil 0": "生化危机 0",
     "Resident Evil 2": "生化危机 2",
     "Resident Evil 2 Remake": "生化危机 2 重制版",
     "Resident Evil 3": "生化危机 3",
