@@ -52,6 +52,7 @@ POPULAR = {
     "Devil May Cry 5": "鬼泣 5",
     "Devil May Cry 5: Special Edition": "鬼泣 5 特别版",
     "Resident Evil 0": "生化危机 0",
+    "Stuck On Me": "依附于我",
     "Resident Evil 4": "生化危机 4",
     "Resident Evil 4 Remake": "生化危机 4 重制版",
     "Resident Evil Village": "生化危机：村庄",

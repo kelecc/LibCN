@@ -1338,6 +1338,7 @@ NAMES_CN = {
     "Street Fighter 6: Year 1 Character Pass": "街头霸王 6 第一年角色通行证",
     "Strinova": "卡拉彼丘",
     "Stumble Guys": "Stumble Guys",
+    "Stuck On Me": "依附于我",
     "Subnautica": "深海迷航",
     "Subnautica: Below Zero": "深海迷航：零度之下",
     "Super Mario Bros. Wonder": "超级马里奥兄弟：惊奇",
