@@ -141,14 +141,60 @@ def steam_running():
         return False
 
 
-def close_steam(wait=10):
-    """强制关闭 Steam 客户端并等待退出"""
-    subprocess.run(['taskkill', '/F', '/T', '/IM', 'steam.exe'],
-                   capture_output=True)
-    for _ in range(wait * 2):
-        if not steam_running():
-            return True
+def _steam_helpers_running():
+    try:
+        out = subprocess.run(
+            ['tasklist', '/FI', 'IMAGENAME eq steamwebhelper.exe'],
+            capture_output=True, text=True, encoding='gbk', errors='replace')
+        return 'steamwebhelper.exe' in out.stdout.lower()
+    except Exception:
+        return False
+
+
+def close_steam(wait=15):
+    """关闭 Steam 客户端并等待完全退出。
+
+    优先用 steam.exe -shutdown 优雅退出，成功不了再 taskkill；
+    主进程退出后还会等 webhelper 等子进程收尾，避免新启动的 Steam
+    因为残留进程或文件占用而闪退。
+    """
+    if not steam_running():
+        return True
+
+    d = find_steam_dir()
+    exe = os.path.join(d, 'steam.exe') if d else ''
+    if exe and os.path.exists(exe):
+        try:
+            subprocess.Popen([exe, '-shutdown'], cwd=d,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        for _ in range(wait * 2):
+            if not steam_running():
+                break
+            time.sleep(0.5)
+
+    if steam_running():
+        subprocess.run(['taskkill', '/F', '/T', '/IM', 'steam.exe'],
+                       capture_output=True)
+        for _ in range(12):
+            if not steam_running():
+                break
+            time.sleep(0.5)
+
+    # 等 steamwebhelper 等子进程退出
+    for _ in range(10):
+        if not _steam_helpers_running():
+            break
         time.sleep(0.5)
+    if _steam_helpers_running():
+        subprocess.run(['taskkill', '/F', '/IM', 'steamwebhelper.exe'],
+                       capture_output=True)
+        time.sleep(0.8)
+
+    # 给 Steam 留一点释放 IPC / 缓存文件句柄的时间
+    time.sleep(1.5)
     return not steam_running()
 
 

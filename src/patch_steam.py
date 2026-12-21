@@ -23,6 +23,7 @@ import steam_store
 def main():
     apply_ = '--apply' in sys.argv
     launch_ = '--launch' in sys.argv
+    close_ = '--close' in sys.argv
 
     steam_dir = steam_store.find_steam_dir()
     if not steam_dir:
@@ -62,8 +63,13 @@ def main():
         return 0
 
     if steam_store.steam_running():
-        print('Steam 正在运行，请先完全退出后再执行。')
-        return 1
+        if not close_:
+            print('Steam 正在运行，请先完全退出后再执行。')
+            return 1
+        print('正在关闭 Steam…')
+        if not steam_store.close_steam():
+            print('无法自动关闭 Steam，请手动退出后再执行。')
+            return 1
 
     n, missed, bk = steam_store.apply_to_manifests(lookup=lookup)
     print(f'已写入 {n} 项，备份 -> {bk}')
