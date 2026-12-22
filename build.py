@@ -123,6 +123,7 @@ cmd = [
     "--hidden-import", "tkinter.messagebox",
     "--hidden-import", "tkinter.filedialog",
     "--hidden-import", "libcn_core",
+    "--hidden-import", "libcn_guard",
     "--hidden-import", "libcn_update",
     "--hidden-import", "steam_store",
     "--hidden-import", "steam_appinfo",

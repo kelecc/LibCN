@@ -205,6 +205,16 @@ def launch_steam():
     exe = os.path.join(d, 'steam.exe')
     if not os.path.exists(exe):
         return False
+    # 记录本次 Steam 是 LibCN 自己启动的，守护进程只对这类启动做“启动后校验并重启”
+    try:
+        dd = os.path.join(
+            os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
+        os.makedirs(dd, exist_ok=True)
+        with open(os.path.join(dd, 'steam_launch.intent'), 'w',
+                  encoding='utf-8') as fp:
+            fp.write(str(time.time()))
+    except Exception:
+        pass
     if getattr(sys, 'frozen', False):
         # 与 Epic 一样：启动时去掉 PyInstaller 的 _internal PATH，避免子进程锁住运行库
         internal = os.path.join(

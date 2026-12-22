@@ -6,6 +6,15 @@ LibCN 库译 —— customtkinter 浅色界面（以 Steam 为主，同时支持
 """
 import os
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+# 守护模式入口放在最前面：不加载 Tk / customtkinter，后台进程保持很低的资源占用
+if '--guard-daemon' in sys.argv or '--guard-once' in sys.argv:
+    import libcn_guard
+    sys.exit(libcn_guard.cli())
+
 import threading
 import tkinter as tk
 import webbrowser
@@ -13,10 +22,8 @@ from tkinter import ttk, messagebox, filedialog
 
 import customtkinter as ctk
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-
 import libcn_core as core
+import libcn_guard
 import libcn_update as upd
 import steam_store
 
@@ -128,8 +135,14 @@ class App:
         self._apply_mode(self.mode)
         self.root.bind('<Configure>', self._on_resize)
         self.refresh()
+        # 保持开机自启项 / 后台守护进程与设置一致
+        try:
+            libcn_guard.ensure_running()
+        except Exception:
+            pass
         # 启动 3 秒后在后台自动检查更新 / 同步在线词表（不阻塞界面）
         self.root.after(3000, self._auto_online)
+        self.root.bind('<F5>', lambda _e: self.refresh())
 
     # ============================================================ 字体
     def _init_fonts(self):
@@ -355,6 +368,8 @@ class App:
                         self.on_sync_names).pack(side='left')
         self._ghost_btn(head_right, '检查更新',
                         self.on_check_update).pack(side='left', padx=(8, 0))
+        self._ghost_btn(head_right, '设置',
+                        self.open_settings).pack(side='left', padx=(8, 0))
 
         # ---------- 统计卡片 ----------
         self.stats = ctk.CTkFrame(self.root, fg_color='transparent')
@@ -451,7 +466,7 @@ class App:
         btn_export = self._ghost_btn(self.toolbar, '导出清单',
                                      self.export_list)
         btn_export.grid(row=0, column=6, padx=(0, 8))
-        btn_refresh = self._ghost_btn(self.toolbar, '刷新', self.refresh)
+        btn_refresh = self._ghost_btn(self.toolbar, '刷新数据', self.refresh)
         btn_refresh.grid(row=0, column=7)
 
         self.toolbar.columnconfigure(0, weight=1)
@@ -948,6 +963,120 @@ class App:
                     0, lambda r=rel: self._show_update_dialog(r))
         except Exception:
             pass
+
+    def open_settings(self):
+        """设置：自动守护（常驻守护 / 计划任务轻量巡检 / Steam 启动后校验）"""
+        s = libcn_guard.load_settings()
+        dlg = ctk.CTkToplevel(self.root)
+        dlg.title('设置')
+        dlg.transient(self.root)
+        dlg.configure(fg_color=C['bg'])
+        dlg.resizable(False, False)
+        w = 620
+
+        v_guard = tk.BooleanVar(value=s.get('guard_enabled', False))
+        v_verify = tk.BooleanVar(value=s.get('steam_post_verify', False))
+        v_task = tk.BooleanVar(value=s.get('task_mode', False))
+
+        head_font = ctk.CTkFont(family=FONT, size=16, weight='bold')
+        ctk.CTkLabel(dlg, text='设置', font=head_font,
+                     text_color=C['text'], anchor='w').pack(
+            anchor='w', padx=28, pady=(22, 4))
+        ctk.CTkLabel(
+            dlg, text='自动守护会在后台检查，并修复被 Steam / Epic 同步回英文的名字。'
+                      '两种守护方式二选一：常驻后台守护，或计划任务轻量巡检。',
+            font=self.fonts['base'], text_color=C['text2'],
+            anchor='w', wraplength=w - 56, justify='left').pack(
+            anchor='w', padx=28, pady=(0, 16))
+
+        def add_check(text, desc, var, command=None):
+            cb = ctk.CTkCheckBox(
+                dlg, text=text, variable=var, onvalue=True, offvalue=False,
+                command=command,
+                font=self.fonts['button'], text_color=C['text'],
+                text_color_disabled=C['text3'],
+                fg_color=C['accent'], hover_color=C['accent2'],
+                border_color=C['border'], checkmark_color='#ffffff',
+                corner_radius=6)
+            cb.pack(anchor='w', padx=28, pady=(0, 6))
+            lbl = ctk.CTkLabel(
+                dlg, text=desc, font=self.fonts['base'],
+                text_color=C['text2'], anchor='w',
+                wraplength=w - 90, justify='left')
+            lbl.pack(anchor='w', padx=(52, 28), pady=(0, 12))
+            return cb, lbl
+
+        add_check('开启自动守护（开机自启动）',
+                  '开启后写入开机启动项；关闭后移除启动项和计划任务，行为与之前版本一致。',
+                  v_guard)
+
+        def on_task_change():
+            # 勾选计划任务轻量巡检时，自动取消并禁用 Steam 启动后校验
+            if v_task.get():
+                v_verify.set(False)
+                cb_verify.configure(state='disabled', border_color=C['text3'])
+                lbl_verify.configure(text_color=C['text3'])
+            else:
+                cb_verify.configure(state='normal', border_color=C['border'])
+                lbl_verify.configure(text_color=C['text2'])
+
+        cb_verify, lbl_verify = add_check(
+            'Steam 启动后校验并自动二次修复',
+            '仅常驻守护模式可用，且只对 LibCN 自己启动的 Steam 生效（脚本「启动Steam并汉化」'
+            '或一键汉化）：启动后若发现名字被同步改回，会自动关闭 Steam、修复再启动。'
+            '你手动打开的 Steam 或正在玩游戏时绝不会自动重启，只等 Steam 退出后修复。'
+            '开启下面的「计划任务轻量巡检」时会自动取消并禁用此项。',
+            v_verify)
+        add_check('使用计划任务轻量巡检',
+                  '注册 Windows 计划任务，登录时 + 每 10 分钟静默检查一次，只在平台未运行时修复；'
+                  '每次 1 秒内结束，不常驻后台进程（任务管理器里看不到 LibCN），资源占用几乎为 0。'
+                  '此模式不支持「Steam 启动后校验」，勾选后会自动取消并禁用上面的勾选。'
+                  '取消此项则改用常驻守护：后台有一个 LibCN 进程（内存约 20–30MB），平台退出后立即修复。',
+                  v_task, command=on_task_change)
+
+        if v_task.get():
+            on_task_change()
+
+        ctk.CTkLabel(
+            dlg, text='守护进程只做轻量轮询，不加载界面库；修复前会自动备份，'
+                      '手动译名优先级不变。',
+            font=self.fonts['base'], text_color=C['text3'],
+            anchor='w', wraplength=w - 56, justify='left').pack(
+            anchor='w', padx=28, pady=(4, 0))
+
+        bt = ctk.CTkFrame(dlg, fg_color='transparent')
+        bt.pack(fill='x', padx=28, pady=(18, 20))
+
+        def save():
+            new = {
+                'guard_enabled': v_guard.get(),
+                'steam_post_verify': v_verify.get(),
+                'task_mode': v_task.get(),
+            }
+            ok, msg = libcn_guard.apply_settings(new)
+            if not ok:
+                messagebox.showerror('设置', msg, parent=dlg)
+                return
+            dlg.destroy()
+            self.say(msg)
+            messagebox.showinfo('设置', msg)
+
+        self._ghost_btn(bt, '取消', dlg.destroy, register=False).pack(
+            side='right')
+        self._primary_btn(bt, '保存', save, register=False).pack(
+            side='right', padx=(0, 10))
+
+        # 按内容实际高度定窗口大小（CTk 的 geometry 用的是逻辑像素，这里换算一次缩放比例）
+        dlg.update_idletasks()
+        try:
+            scale = float(ctk.ScalingTracker.get_window_scaling(dlg)) or 1.0
+        except Exception:
+            scale = 1.0
+        h = max(470, int(round(dlg.winfo_reqheight() / scale)) + 6)
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
+        dlg.geometry(f'{w}x{h}+{max(0, x)}+{max(0, y)}')
+        dlg.grab_set()
 
     def on_sync_names(self):
         """手动强制同步在线词表"""
