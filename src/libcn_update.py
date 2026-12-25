@@ -5,15 +5,22 @@
 只用标准库，不依赖 requests；网络失败时返回/抛出可读错误，不在这里弹窗。
 """
 import base64
+import ctypes
 import hashlib
 import json
 import os
+import queue
 import re
+import shutil
+import subprocess
+import sys
+import threading
 import time
 import urllib.request
+import zipfile
 
 REPO = 'kelecc/LibCN'
-APP_VERSION = '1.0.10'
+APP_VERSION = '1.0.11'
 BRANCH = 'main'
 
 # 同步下来的词表和状态放在用户可写目录（程序装在 Program Files 下时也能写）
@@ -21,6 +28,17 @@ DATA_DIR = os.path.join(
     os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
 NAMES_FILE = os.path.join(DATA_DIR, 'synced_names.json')
 STATE_FILE = os.path.join(DATA_DIR, 'state.json')
+
+# 自动更新的下载/解压/结果文件都放在用户可写目录，不动安装目录里的用户数据
+UPDATE_DIR = os.path.join(DATA_DIR, 'update')
+UPDATE_ZIP = os.path.join(UPDATE_DIR, 'update.zip')
+UPDATE_STAGING = os.path.join(UPDATE_DIR, 'staging')
+UPDATE_RESULT = os.path.join(UPDATE_DIR, 'result.json')
+UPDATE_LOG = os.path.join(UPDATE_DIR, 'update.log')
+
+# 更新时绝对不能覆盖的用户数据（文件名 / 目录名）
+USER_DATA_FILES = {'user_names.json', 'source_map.json', 'steam_sources.json'}
+USER_DATA_DIRS = {'backups', 'backups_steam'}
 
 RELEASE_API = 'https://api.github.com/repos/%s/releases/latest' % REPO
 NAMES_API = ('https://api.github.com/repos/%s/contents/data/names.json?ref=%s'
@@ -69,12 +87,23 @@ def check_latest_release():
         raise UpdateError(str(e))
     if not isinstance(j, dict) or not j.get('tag_name'):
         raise UpdateError('接口返回格式不正确')
+    assets = []
+    for a in (j.get('assets') or []):
+        if isinstance(a, dict):
+            assets.append({
+                'name': a.get('name', '') or '',
+                'size': a.get('size') or 0,
+                'digest': a.get('digest') or '',
+                'browser_download_url': a.get('browser_download_url', '') or '',
+                'url': a.get('url', '') or '',
+            })
     return {
         'tag': j.get('tag_name', ''),
         'name': j.get('name', ''),
         'body': j.get('body', '') or '',
         'html_url': j.get('html_url', ''),
         'published_at': j.get('published_at', ''),
+        'assets': assets,
     }
 
 
@@ -269,3 +298,702 @@ def sync_names(force=False):
                  names_count=len(names), names_sha=sha)
     return {'status': 'updated', 'total': len(names), 'added': added,
             'message': '词表已更新：共 %d 条（新增 %d 条）' % (len(names), added)}
+
+
+# ------------------------------------------------------------ 程序自动更新
+
+def install_dir():
+    """当前程序所在目录（打包后就是 LibCN.exe 同级目录）"""
+    if getattr(sys, 'frozen', False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def install_dir_writable(path):
+    """检查安装目录能否写入（装在 Program Files 下时可能没有权限）"""
+    probe = os.path.join(path, '.libcn_write_test')
+    try:
+        with open(probe, 'w', encoding='utf-8') as fp:
+            fp.write('ok')
+        os.remove(probe)
+        return True
+    except Exception:
+        return False
+
+
+def find_update_asset(rel):
+    """从 Release 资产里找 zip 更新包：优先名字里带版本号的那个"""
+    assets = rel.get('assets') or []
+    candidates = []
+    for a in assets:
+        if not isinstance(a, dict):
+            continue
+        name = (a.get('name') or '').strip()
+        url = a.get('browser_download_url') or ''
+        low = name.lower()
+        if not url or not low.startswith('libcn') or not low.endswith('.zip'):
+            continue
+        candidates.append(a)
+    if not candidates:
+        return None
+    tag = (rel.get('tag') or '').lstrip('vV')
+    if tag:
+        for a in candidates:
+            if tag in (a.get('name') or ''):
+                return a
+    return candidates[0]
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as fp:
+        while True:
+            chunk = fp.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _remove_path(path):
+    """删除文件或目录，失败不抛异常（文件被占用时留给下次启动清理）"""
+    try:
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+def _download_to_file(url, headers, tmp, progress=None, size_hint=0):
+    """下载单个地址到 tmp；返回 (已下载字节数, 总大小)"""
+    req = urllib.request.Request(url, headers=headers)
+    done = 0
+    total = int(size_hint or 0)
+    with urllib.request.urlopen(req, timeout=30) as r, open(tmp, 'wb') as fp:
+        if not total:
+            try:
+                total = int(r.headers.get('Content-Length') or 0)
+            except Exception:
+                total = 0
+        while True:
+            chunk = r.read(16 * 1024)
+            if not chunk:
+                break
+            fp.write(chunk)
+            done += len(chunk)
+            if progress:
+                try:
+                    progress(done, total)
+                except Exception:
+                    pass
+    return done, total
+
+
+def _range_download(urls, tmp, total, progress=None, workers=10,
+                    chunk_size=256 * 1024):
+    """
+    多线程分段下载（GitHub 单连接限速时明显更快）。
+    把文件切成小块放进队列，多个线程并行下载，单块失败会重试；
+    仍然失败则抛异常，由调用方回退到单线程下载。
+    """
+    chunks = []
+    start = 0
+    idx = 0
+    while start < total:
+        end = min(total - 1, start + chunk_size - 1)
+        chunks.append((idx, start, end))
+        start = end + 1
+        idx += 1
+    lock = threading.Lock()
+    completed = {'bytes': 0, 'ts': 0.0}
+    partials = {}   # 每块当前已下载字节数；重试时覆盖，不重复累加
+    errors = []
+    abort = {'flag': False}
+    q = queue.Queue()
+    for c in chunks:
+        q.put(c)
+
+    def report(force=False):
+        if not progress:
+            return
+        call = False
+        cur = 0
+        with lock:
+            cur = completed['bytes'] + sum(partials.values())
+            if cur > total:
+                cur = total
+            now = time.time()
+            if force or now - completed['ts'] >= 0.2:
+                completed['ts'] = now
+                call = True
+        if call:
+            try:
+                progress(cur, total)
+            except Exception:
+                pass
+
+    def fetch_chunk(index, start, end):
+        part = '%s.part%d' % (tmp, index)
+        last_err = None
+        for _attempt in range(5):
+            for url, headers in urls:
+                try:
+                    h = dict(headers)
+                    h['Range'] = 'bytes=%d-%d' % (start, end)
+                    req = urllib.request.Request(url, headers=h)
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        if getattr(r, 'status', 200) != 206:
+                            raise UpdateError('服务器不支持分段下载')
+                        got = 0
+                        t0 = time.time()
+                        with open(part, 'wb') as fp:
+                            while True:
+                                chunk = r.read(4 * 1024)
+                                if not chunk:
+                                    break
+                                fp.write(chunk)
+                                got += len(chunk)
+                                with lock:
+                                    partials[index] = got
+                                report()
+                                # 个别连接会一直龟速卡住，超时直接放弃换新连接重试
+                                if time.time() - t0 > 45:
+                                    raise UpdateError('分段下载超时')
+                        if got != end - start + 1:
+                            raise UpdateError('分段下载不完整')
+                    with lock:
+                        completed['bytes'] += got
+                        partials.pop(index, None)
+                    report(force=True)
+                    return
+                except Exception as e:
+                    last_err = e
+                    _remove_path(part)
+                    with lock:
+                        partials.pop(index, None)
+                    report()
+        raise last_err or UpdateError('分段下载失败')
+
+    def worker():
+        while not abort['flag']:
+            try:
+                index, start, end = q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                fetch_chunk(index, start, end)
+            except Exception as e:
+                with lock:
+                    errors.append(e)
+                abort['flag'] = True
+                return
+
+    threads = []
+    for _ in range(workers):
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+    if errors:
+        for i, _s, _e in chunks:
+            _remove_path('%s.part%d' % (tmp, i))
+        raise errors[0]
+    try:
+        with open(tmp, 'wb') as out:
+            for i, _s, _e in chunks:
+                p = '%s.part%d' % (tmp, i)
+                with open(p, 'rb') as src:
+                    shutil.copyfileobj(src, out, 1024 * 1024)
+    finally:
+        for i, _s, _e in chunks:
+            _remove_path('%s.part%d' % (tmp, i))
+    if os.path.getsize(tmp) != total:
+        _remove_path(tmp)
+        raise UpdateError('下载文件大小不正确')
+
+
+def download_update(asset, progress=None):
+    """
+    下载更新包到本地临时目录，校验 sha256 后返回 zip 路径。
+    progress(done, total) 用于界面显示下载进度。
+    """
+    asset = asset or {}
+    user_agent = 'LibCN-app/' + APP_VERSION
+    urls = []
+    browser_url = asset.get('browser_download_url') or ''
+    if browser_url:
+        urls.append((browser_url, {
+            'User-Agent': user_agent,
+            'Accept': 'application/octet-stream, */*',
+        }))
+    api_url = asset.get('url') or ''
+    if api_url and api_url != browser_url:
+        # GitHub API 资产地址（会 302 到实际文件），github.com 直连不通时备用
+        urls.append((api_url, {
+            'User-Agent': user_agent,
+            'Accept': 'application/octet-stream',
+        }))
+    if not urls:
+        raise UpdateError('更新包没有下载地址')
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+    except Exception as e:
+        raise UpdateError('创建更新目录失败：%s' % e)
+    _remove_path(UPDATE_ZIP)
+    tmp = UPDATE_ZIP + '.part'
+    size_hint = int(asset.get('size') or 0)
+    done = 0
+    total = size_hint
+    last_err = None
+    # 体积较大且知道大小时，先尝试多线程分段下载；失败再回退单线程
+    if size_hint >= 1024 * 1024:
+        try:
+            _range_download(urls, tmp, size_hint, progress)
+            done, total = size_hint, size_hint
+        except Exception as e:
+            last_err = e
+            _remove_path(tmp)
+    if not (size_hint > 0 and done == size_hint):
+        done = 0
+        total = size_hint
+        last_err = None
+        for url, headers in urls:
+            try:
+                done, total = _download_to_file(url, headers, tmp, progress, size_hint)
+                last_err = None
+                break
+            except Exception as e:
+                last_err = e
+                _remove_path(tmp)
+        if last_err is not None:
+            raise UpdateError('下载更新包失败：%s' % last_err)
+
+    # GitHub Release 会提供 sha256 digest；没有时只能跳过校验
+    digest = (asset.get('digest') or '').strip().lower()
+    if digest.startswith('sha256:'):
+        want = digest.split(':', 1)[1]
+        if _sha256_file(tmp).lower() != want.lower():
+            _remove_path(tmp)
+            raise UpdateError('更新包校验失败，请重试或前往下载页手动更新')
+    if total and done != total:
+        _remove_path(tmp)
+        raise UpdateError('更新包下载不完整，请重试')
+    try:
+        os.replace(tmp, UPDATE_ZIP)
+    except Exception as e:
+        _remove_path(tmp)
+        raise UpdateError('保存更新包失败：%s' % e)
+    return UPDATE_ZIP
+
+
+def extract_update(zip_path):
+    """
+    解压更新包到 staging 目录（去掉 zip 顶层 LibCN/ 目录），返回 staging 路径。
+    会跳过用户数据，并校验包内必须有 LibCN.exe 和 _internal。
+    """
+    staging = UPDATE_STAGING
+    _remove_path(staging)
+    try:
+        os.makedirs(staging, exist_ok=True)
+    except Exception as e:
+        raise UpdateError('创建解压目录失败：%s' % e)
+    max_total = 500 * 1024 * 1024   # 正常包约 50MB，超过 500MB 视为异常
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            infos = zf.infolist()
+            files = [i.filename.replace('\\', '/') for i in infos if not i.is_dir()]
+            # 打包时 zip 顶层是 LibCN/，解压时把这个前缀去掉
+            prefix = ''
+            if files and all('/' in n for n in files):
+                first = files[0].split('/', 1)[0]
+                if first and all(n.startswith(first + '/') for n in files):
+                    prefix = first + '/'
+            total = 0
+            for info in infos:
+                if info.is_dir():
+                    continue
+                raw = info.filename.replace('\\', '/')
+                raw_parts = raw.split('/')
+                if raw.startswith('/') or ':' in raw_parts[0] or '..' in raw_parts:
+                    raise UpdateError('更新包包含非法路径')
+                name = raw[len(prefix):] if prefix and raw.startswith(prefix) else raw
+                parts = name.split('/')
+                if not name or any(p in ('', '.', '..') for p in parts):
+                    continue
+                # 双保险：就算包里带了用户数据也不解压
+                if parts[0] in USER_DATA_DIRS or parts[-1] in USER_DATA_FILES:
+                    continue
+                total += info.file_size
+                if total > max_total:
+                    raise UpdateError('更新包内容异常（体积过大）')
+                out = os.path.join(staging, *parts)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with zf.open(info) as src, open(out, 'wb') as dst:
+                    shutil.copyfileobj(src, dst)
+    except UpdateError:
+        _remove_path(staging)
+        raise
+    except Exception as e:
+        _remove_path(staging)
+        raise UpdateError('解压更新包失败：%s' % e)
+    if (not os.path.isfile(os.path.join(staging, 'LibCN.exe'))
+            or not os.path.isdir(os.path.join(staging, '_internal'))):
+        _remove_path(staging)
+        raise UpdateError('更新包内容不完整')
+    return staging
+
+
+def start_update(staging, target, version=''):
+    """
+    启动更新助手：先把当前程序复制到临时目录再运行。
+    这样不依赖新包里的 exe 是否带助手代码，即使新包是旧版本构建也能完成替换。
+    """
+    helper_dir = os.path.join(UPDATE_DIR, 'helper')
+    helper = os.path.join(helper_dir, 'LibCN.exe')
+    _remove_path(helper_dir)
+    try:
+        os.makedirs(helper_dir, exist_ok=True)
+        if getattr(sys, 'frozen', False):
+            cur_exe = os.path.abspath(sys.executable)
+            cur_internal = os.path.join(os.path.dirname(cur_exe), '_internal')
+            if not os.path.isfile(cur_exe) or not os.path.isdir(cur_internal):
+                raise UpdateError('找不到当前程序文件，无法启动更新助手')
+            shutil.copy2(cur_exe, helper)
+            shutil.copytree(cur_internal, os.path.join(helper_dir, '_internal'))
+        else:
+            # 源码运行（仅调试用）：直接使用解压出来的新版 exe
+            helper = os.path.join(staging, 'LibCN.exe')
+            if not os.path.isfile(helper):
+                raise UpdateError('更新助手不存在')
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError('准备更新助手失败：%s' % e)
+    argv = [helper, '--apply-update', staging, target, str(os.getpid())]
+    if version:
+        argv.append(str(version))
+    flags = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen(argv, cwd=os.path.dirname(helper),
+                         stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=flags, close_fds=True)
+    except Exception as e:
+        raise UpdateError('启动更新助手失败：%s' % e)
+
+
+# ------------------------------------------------------------ 更新助手（--apply-update）
+
+def _log_update(msg):
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+        if os.path.exists(UPDATE_LOG) and os.path.getsize(UPDATE_LOG) > 200 * 1024:
+            raw = open(UPDATE_LOG, 'rb').read()[-60 * 1024:]
+            open(UPDATE_LOG, 'wb').write(raw)
+        with open(UPDATE_LOG, 'a', encoding='utf-8') as fp:
+            fp.write(time.strftime('%Y-%m-%d %H:%M:%S ') + msg + '\n')
+    except Exception:
+        pass
+
+
+def _write_update_result(ok, message):
+    try:
+        os.makedirs(UPDATE_DIR, exist_ok=True)
+        tmp = UPDATE_RESULT + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as fp:
+            json.dump({'ok': bool(ok), 'message': message or '',
+                       'at': time.time()}, fp, ensure_ascii=False)
+        os.replace(tmp, UPDATE_RESULT)
+    except Exception:
+        pass
+
+
+def consume_update_result():
+    """新版启动时读取上次更新结果并删除，返回 dict 或 None"""
+    try:
+        with open(UPDATE_RESULT, encoding='utf-8') as fp:
+            d = json.load(fp)
+    except Exception:
+        return None
+    _remove_path(UPDATE_RESULT)
+    return d if isinstance(d, dict) else None
+
+
+def cleanup_after_update():
+    """新版启动后清理更新临时文件（等更新助手完全退出再删）"""
+    time.sleep(2)
+    _remove_path(UPDATE_STAGING)
+    _remove_path(UPDATE_ZIP)
+    _remove_path(UPDATE_ZIP + '.part')
+    _remove_path(os.path.join(UPDATE_DIR, 'helper'))
+    target = install_dir()
+    for name in ('_internal.old', 'LibCN.exe.old', '_internal.new', 'LibCN.exe.new'):
+        _remove_path(os.path.join(target, name))
+
+
+def _wait_pid_exit(pid, timeout=60):
+    """等待指定进程退出；进程已不存在或等待成功返回 True"""
+    if not pid or pid <= 0 or os.name != 'nt':
+        return True
+    import ctypes.wintypes as wt
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wt.DWORD]
+    k32.WaitForSingleObject.restype = wt.DWORD
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k32.OpenProcess(0x00100000, False, int(pid))   # SYNCHRONIZE
+    if not h:
+        return True
+    try:
+        return k32.WaitForSingleObject(h, int(timeout * 1000)) == 0
+    finally:
+        k32.CloseHandle(h)
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ('dwSize', ctypes.c_ulong),
+        ('cntUsage', ctypes.c_ulong),
+        ('th32ProcessID', ctypes.c_ulong),
+        ('th32DefaultHeapID', ctypes.c_void_p),
+        ('th32ModuleID', ctypes.c_ulong),
+        ('cntThreads', ctypes.c_ulong),
+        ('th32ParentProcessID', ctypes.c_ulong),
+        ('pcPriClassBase', ctypes.c_long),
+        ('dwFlags', ctypes.c_ulong),
+        ('szExeFile', ctypes.c_wchar * 260),
+    ]
+
+
+def _processes_with_exe(target_exe):
+    """返回可执行文件路径等于 target_exe 的其它进程 PID 列表"""
+    if os.name != 'nt':
+        return []
+    import ctypes.wintypes as wt
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+    k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32FirstW.restype = wt.BOOL
+    k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32NextW.restype = wt.BOOL
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [
+        ctypes.c_void_p, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = wt.BOOL
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = wt.BOOL
+    want = os.path.normcase(os.path.abspath(target_exe))
+    me = os.getpid()
+    pids = []
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return pids
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            pid = int(entry.th32ProcessID)
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+            if not pid or pid == me:
+                continue
+            h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                continue
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wt.DWORD(1024)
+                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    if os.path.normcase(os.path.abspath(buf.value)) == want:
+                        pids.append(pid)
+            finally:
+                k32.CloseHandle(h)
+    finally:
+        k32.CloseHandle(snap)
+    return pids
+
+
+def _stop_old_processes(target_exe):
+    """结束安装目录里旧版本的 LibCN.exe（主要是后台守护进程），避免锁住文件"""
+    if os.name != 'nt':
+        return
+    import ctypes.wintypes as wt
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    k32.TerminateProcess.restype = wt.BOOL
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    for _ in range(20):
+        pids = _processes_with_exe(target_exe)
+        if not pids:
+            return
+        for pid in pids:
+            h = k32.OpenProcess(0x0001, False, pid)   # PROCESS_TERMINATE
+            if h:
+                try:
+                    k32.TerminateProcess(h, 1)
+                finally:
+                    k32.CloseHandle(h)
+        time.sleep(0.25)
+
+
+def _apply_files_once(staging, target):
+    """把 staging 里的程序文件替换到 target；失败会尽量回滚后抛出异常"""
+    target_exe = os.path.join(target, 'LibCN.exe')
+    staging_exe = os.path.join(staging, 'LibCN.exe')
+    target_internal = os.path.join(target, '_internal')
+    staging_internal = os.path.join(staging, '_internal')
+    tmp_internal = os.path.join(target, '_internal.new')
+    old_internal = os.path.join(target, '_internal.old')
+    new_exe = target_exe + '.new'
+    old_exe = target_exe + '.old'
+
+    # 清理上次残留；如果上次异常中断导致旧备份还在而主文件丢了，先恢复回来
+    if not os.path.isdir(target_internal) and os.path.isdir(old_internal):
+        try:
+            os.rename(old_internal, target_internal)
+        except Exception:
+            pass
+    if not os.path.isfile(target_exe) and os.path.isfile(old_exe):
+        try:
+            os.rename(old_exe, target_exe)
+        except Exception:
+            pass
+    if os.path.isdir(target_internal):
+        _remove_path(old_internal)
+    if os.path.isfile(target_exe):
+        _remove_path(old_exe)
+    _remove_path(tmp_internal)
+    _remove_path(new_exe)
+
+    # 1) 先把新内容复制到目标目录的临时位置，原程序此时还没动
+    shutil.copytree(staging_internal, tmp_internal)
+    shutil.copy2(staging_exe, new_exe)
+
+    # 2) 替换 _internal 目录
+    had_internal = os.path.isdir(target_internal)
+    if had_internal:
+        os.rename(target_internal, old_internal)
+    try:
+        os.rename(tmp_internal, target_internal)
+    except Exception:
+        if had_internal and os.path.isdir(old_internal) and not os.path.isdir(target_internal):
+            os.rename(old_internal, target_internal)
+        raise
+
+    # 3) 替换 LibCN.exe
+    had_exe = os.path.isfile(target_exe)
+    try:
+        if had_exe:
+            os.rename(target_exe, old_exe)
+        os.rename(new_exe, target_exe)
+    except Exception:
+        if had_exe and os.path.isfile(old_exe) and not os.path.isfile(target_exe):
+            os.rename(old_exe, target_exe)
+        # 回滚 _internal
+        _remove_path(target_internal)
+        if had_internal and os.path.isdir(old_internal):
+            os.rename(old_internal, target_internal)
+        raise
+
+    # 4) 其余文件（README / LICENSE 等）直接覆盖，跳过用户数据
+    for name in os.listdir(staging):
+        src = os.path.join(staging, name)
+        if name in ('_internal', 'LibCN.exe') or name in USER_DATA_FILES or name in USER_DATA_DIRS:
+            continue
+        try:
+            if os.path.isdir(src):
+                shutil.copytree(src, os.path.join(target, name), dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, os.path.join(target, name))
+        except Exception:
+            pass
+
+    # 5) 清理旧文件；被占用删不掉也没关系，下次启动还会再清
+    _remove_path(old_internal)
+    _remove_path(old_exe)
+
+
+def _apply_files(staging, target):
+    """替换程序文件，遇到文件被短暂占用时重试几次"""
+    last = None
+    for _ in range(10):
+        try:
+            _apply_files_once(staging, target)
+            return
+        except Exception as e:
+            last = e
+            time.sleep(0.5)
+    raise UpdateError('替换程序文件失败：%s' % last)
+
+
+def _launch_app(exe_path):
+    """启动指定目录的 LibCN.exe，并去掉 PATH 里的 _internal 避免锁住运行库"""
+    folder = os.path.dirname(os.path.abspath(exe_path))
+    env = os.environ.copy()
+    drop = set()
+    for p in (os.path.join(folder, '_internal'), getattr(sys, '_MEIPASS', '')):
+        if p:
+            drop.add(os.path.normcase(os.path.abspath(p)))
+    parts = []
+    for p in env.get('PATH', '').split(os.pathsep):
+        if p and os.path.normcase(os.path.abspath(p)) in drop:
+            continue
+        parts.append(p)
+    env['PATH'] = os.pathsep.join(parts)
+    flags = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([exe_path], cwd=folder, env=env,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+
+
+def apply_update_cli():
+    """
+    更新助手入口（由新版本 staging/LibCN.exe --apply-update 调用）：
+    等主程序退出 -> 停掉旧守护进程 -> 替换程序文件（保留用户数据）-> 重启新版本
+    """
+    try:
+        i = sys.argv.index('--apply-update')
+        staging = os.path.abspath(sys.argv[i + 1])
+        target = os.path.abspath(sys.argv[i + 2])
+        pid = int(sys.argv[i + 3]) if len(sys.argv) > i + 3 else 0
+        version = sys.argv[i + 4] if len(sys.argv) > i + 4 else ''
+    except Exception:
+        return 2
+    label = (version or APP_VERSION).strip()
+    if not label.lower().startswith('v'):
+        label = 'v' + label
+    target_exe = os.path.join(target, 'LibCN.exe')
+    _log_update('更新助手启动：staging=%s target=%s pid=%s' % (staging, target, pid))
+    try:
+        if not _wait_pid_exit(pid, timeout=60):
+            raise UpdateError('等待主程序退出超时')
+        _stop_old_processes(target_exe)
+        _apply_files(staging, target)
+    except Exception as e:
+        _log_update('更新失败：%s' % e)
+        _write_update_result(False, str(e))
+        # 更新失败时把旧版重新打开，别让用户没程序可用
+        if os.path.isfile(target_exe):
+            try:
+                _launch_app(target_exe)
+            except Exception:
+                pass
+        return 1
+    _log_update('程序文件替换完成')
+    _write_update_result(True, '已更新到 %s' % label)
+    try:
+        _launch_app(target_exe)
+    except Exception as e:
+        _log_update('启动新版本失败：%s' % e)
+        _write_update_result(False, '文件已更新，但启动新版本失败：%s' % e)
+        return 1
+    _log_update('更新完成，已启动新版本 %s' % label)
+    return 0

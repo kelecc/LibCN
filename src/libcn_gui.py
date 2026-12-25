@@ -15,7 +15,13 @@ if '--guard-daemon' in sys.argv or '--guard-once' in sys.argv:
     import libcn_guard
     sys.exit(libcn_guard.cli())
 
+# 更新助手入口：同样不加载界面，等旧程序退出后替换文件并重启
+if '--apply-update' in sys.argv:
+    import libcn_update
+    sys.exit(libcn_update.apply_update_cli())
+
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from tkinter import ttk, messagebox, filedialog
@@ -125,6 +131,7 @@ class App:
         self._stat_labels = []
         self._syncing_names = False
         self._checking_update = False
+        self._updating = False
         self._keep_msg = None
         self.store = 'steam'   # 当前平台：默认 Steam，可切换到 epic
 
@@ -140,6 +147,8 @@ class App:
             libcn_guard.ensure_running()
         except Exception:
             pass
+        # 启动后处理上次自动更新的结果，并清理临时文件
+        self.root.after(1500, self._after_startup_update)
         # 启动 3 秒后在后台自动检查更新 / 同步在线词表（不阻塞界面）
         self.root.after(3000, self._auto_online)
         self.root.bind('<F5>', lambda _e: self.refresh())
@@ -940,6 +949,19 @@ class App:
         messagebox.showinfo('完成', f'已导出 {len(todo)} 项')
 
     # ============================================================ 在线：词表同步 / 更新检查
+    def _after_startup_update(self):
+        """启动后处理上次自动更新的结果，并清理更新临时文件"""
+        res = upd.consume_update_result()
+        if res:
+            if res.get('ok'):
+                messagebox.showinfo('更新完成', res.get('message') or '已更新到新版本')
+            else:
+                messagebox.showwarning(
+                    '更新未完成',
+                    '自动更新没有成功：\n%s\n\n可以点击右上角「检查更新」重试，或前往 GitHub 下载。'
+                    % (res.get('message') or '未知错误'))
+        threading.Thread(target=upd.cleanup_after_update, daemon=True).start()
+
     def _auto_online(self):
         """启动后台线程：同步词表 + 检查新版本（静默进行，失败不打扰）"""
         threading.Thread(target=self._auto_online_work, daemon=True).start()
@@ -1218,14 +1240,14 @@ class App:
             messagebox.showinfo('检查更新', msg)
 
     def _show_update_dialog(self, rel):
-        """发现新版本弹窗：显示更新说明 + 前往下载（打开发布页）"""
+        """发现新版本弹窗：显示更新说明 + 立即更新（自动下载替换重启）/ 前往下载"""
         tag = rel.get('tag', '')
         dlg = ctk.CTkToplevel(self.root)
         dlg.title('发现新版本')
         dlg.transient(self.root)
         dlg.configure(fg_color=C['bg'])
         dlg.resizable(False, False)
-        w, h = 480, 400
+        w, h = 500, 430
         x = self.root.winfo_rootx() + (self.root.winfo_width() - w) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - h) // 2
         dlg.geometry(f'{w}x{h}+{max(0, x)}+{max(0, y)}')
@@ -1249,6 +1271,14 @@ class App:
         tb.insert('1.0', body)
         tb.configure(state='disabled')
 
+        lbl_status = ctk.CTkLabel(dlg, text='', font=self.fonts['base'],
+                                  text_color=C['text2'], anchor='w')
+        lbl_status.pack(anchor='w', padx=28, pady=(8, 0))
+
+        def set_status(text):
+            if dlg.winfo_exists():
+                lbl_status.configure(text=text)
+
         def open_page():
             url = rel.get('html_url') or ''
             if url:
@@ -1257,13 +1287,102 @@ class App:
 
         bt = ctk.CTkFrame(dlg, fg_color='transparent')
         bt.pack(fill='x', padx=28, pady=(14, 20))
-        self._primary_btn(bt, '前往下载', open_page, register=False).pack(
-            side='right')
-        self._ghost_btn(bt, '稍后再说', dlg.destroy, register=False).pack(
-            side='right', padx=(0, 10))
 
+        def fail_update(msg):
+            self._updating = False
+            if dlg.winfo_exists():
+                btn_update.configure(state='normal')
+                btn_later.configure(state='normal')
+                btn_page.configure(state='normal')
+                set_status('更新失败：' + msg)
+            messagebox.showwarning(
+                '自动更新失败', msg + '\n\n可以点击「前往下载」手动更新。')
+
+        def start_update():
+            """点击「立即更新」：后台下载 -> 解压 -> 启动更新助手 -> 主程序退出"""
+            if self._updating:
+                return
+            if not getattr(sys, 'frozen', False):
+                messagebox.showinfo(
+                    '自动更新', '当前是源码运行方式，不支持自动更新，请点击「前往下载」手动更新。')
+                return
+            if self.busy:
+                messagebox.showinfo('自动更新', '请等待当前操作完成后再更新。')
+                return
+            target = upd.install_dir()
+            if not upd.install_dir_writable(target):
+                messagebox.showwarning(
+                    '自动更新', '程序所在目录没有写入权限，请点击「前往下载」手动更新。')
+                return
+            asset = upd.find_update_asset(rel)
+            if not asset:
+                messagebox.showwarning(
+                    '自动更新', '该版本没有提供 zip 更新包，请点击「前往下载」。')
+                return
+            self._updating = True
+            btn_update.configure(state='disabled')
+            btn_later.configure(state='disabled')
+            btn_page.configure(state='disabled')
+            set_status('正在准备下载更新包…')
+
+            progress_state = {'pct': -1, 'ts': 0.0}
+
+            def on_progress(done, total):
+                # 下载进度刷新太快会卡界面，按百分比/时间节流
+                now = time.time()
+                pct = int(done * 100 / total) if total else -1
+                if pct > 100:
+                    pct = 100
+                if pct == progress_state['pct'] and now - progress_state['ts'] < 0.5:
+                    return
+                progress_state['pct'] = pct
+                progress_state['ts'] = now
+                if pct >= 0:
+                    text = '正在下载更新包… %d%%' % pct
+                else:
+                    text = '正在下载更新包… %.1f MB' % (done / 1024 / 1024)
+                self.root.after(0, lambda t=text: set_status(t))
+
+            def work():
+                try:
+                    zip_path = upd.download_update(asset, on_progress)
+                    self.root.after(0, lambda: set_status('正在解压更新包…'))
+                    staging = upd.extract_update(zip_path)
+                    self.root.after(0, lambda: set_status('更新准备完成，正在重启…'))
+                    upd.start_update(staging, target, rel.get('tag', ''))
+                    self.root.after(0, lambda: self._close_for_update(dlg))
+                except Exception as e:
+                    msg = str(e) or '未知错误'
+                    self.root.after(0, lambda m=msg: fail_update(m))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_close():
+            # 正在下载/更新时不允许直接关窗，避免更新到一半界面消失
+            if self._updating:
+                return
+            dlg.destroy()
+
+        btn_update = self._primary_btn(bt, '立即更新', start_update, register=False)
+        btn_update.pack(side='right')
+        btn_page = self._ghost_btn(bt, '前往下载', open_page, register=False)
+        btn_page.pack(side='right', padx=(0, 10))
+        btn_later = self._ghost_btn(bt, '稍后再说', on_close, register=False)
+        btn_later.pack(side='right', padx=(0, 10))
+
+        dlg.protocol('WM_DELETE_WINDOW', on_close)
         dlg.update_idletasks()
         dlg.grab_set()
+
+    def _close_for_update(self, dlg):
+        """更新助手已启动：关闭弹窗并退出当前程序，让助手替换文件后重启"""
+        try:
+            if dlg.winfo_exists():
+                dlg.destroy()
+        except Exception:
+            pass
+        self.say('正在更新，程序即将重启…')
+        self.root.after(300, self.root.destroy)
 
 
 def main():
