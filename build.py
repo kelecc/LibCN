@@ -3,7 +3,7 @@
 打包脚本：将 LibCN 库译打包成可分发的 zip
 
 运行：python build.py
-输出：dist/LibCN.zip（包含整个程序目录，用户解压后双击 LibCN.exe 即可）
+输出：dist/LibCN-v<版本号>.zip（包含整个程序目录，用户解压后双击 LibCN.exe 即可）
 
 为什么用 onedir 而不是 onefile：
   onefile 模式需要在临时目录解压，某些环境下会报
@@ -19,6 +19,10 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
+
+# 版本号统一取自 src/libcn_update.py 的 APP_VERSION，避免打包文件名和程序内版本不一致
+sys.path.insert(0, os.path.join(HERE, "src"))
+from libcn_update import APP_VERSION
 
 # Windows 控制台/管道默认编码可能不是 UTF-8，避免打包脚本自身因 emoji 报错
 for _stream in (sys.stdout, sys.stderr):
@@ -151,14 +155,16 @@ if result.returncode != 0:
     sys.exit(1)
 
 # 复制 README 和 LICENSE 到输出目录
+# 注意：user_names.json / source_map.json / steam_sources.json 是用户本机数据，
+# 绝不能放进分发包，否则用户解压覆盖时会冲掉自己手动保存的译名。
 dist_dir = os.path.join("dist", "LibCN")
-for f in ["README.md", "LICENSE", "user_names.json", "source_map.json"]:
+for f in ["README.md", "LICENSE"]:
     src = os.path.join(HERE, f)
     if os.path.exists(src):
         shutil.copy2(src, os.path.join(dist_dir, f))
 
-# 创建 zip
-zip_name = "LibCN.zip"
+# 创建 zip（文件名带版本号，避免不同版本混淆）
+zip_name = f"LibCN-v{APP_VERSION}.zip"
 zip_path = os.path.join("dist", zip_name)
 print()
 print(f"正在创建 {zip_name}...")
@@ -166,8 +172,8 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
     for root, dirs, files in os.walk(dist_dir):
         dirs[:] = [d for d in dirs if d not in ('backups', 'backups_steam')]
         for f in files:
-            # 用户本机记录不随分发包给其他用户
-            if f in ('source_map.json', 'steam_sources.json'):
+            # 用户本机记录不随分发包给其他用户（user_names.json 也在此列）
+            if f in USER_DATA_FILES:
                 continue
             full = os.path.join(root, f)
             arcname = os.path.relpath(full, "dist")

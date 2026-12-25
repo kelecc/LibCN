@@ -43,7 +43,7 @@
 
 前往 [Releases](https://github.com/kelecc/LibCN/releases) 页面下载最新版本：
 
-- `LibCN.zip`（解压后双击 `LibCN.exe`）
+- `LibCN-v<版本号>.zip`，例如 `LibCN-v1.0.10.zip`（解压后双击 `LibCN.exe`）
 - **无需安装 Python**
 
 ### 方式二：从源码运行
@@ -67,13 +67,13 @@ pip install pyinstaller customtkinter
 python build.py
 ```
 
-输出：`dist/LibCN/LibCN.exe` 与 `dist/LibCN.zip`
+输出：`dist/LibCN/LibCN.exe` 与 `dist/LibCN-v<版本号>.zip`
 
 ## 🚀 快速开始
 
 ### 使用 exe 版本
 
-1. 下载 `LibCN.zip`，解压后双击 `LibCN\LibCN.exe`
+1. 下载 `LibCN-v<版本号>.zip`，解压后双击 `LibCN\LibCN.exe`
 2. 默认进入 **Steam**，也可以点击右上角切换到 **Epic**
 3. 点击 **"一键汉化并重启 Steam / Epic"**
 4. 等待自动完成
