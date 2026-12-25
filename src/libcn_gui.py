@@ -976,7 +976,23 @@ class App:
 
         v_guard = tk.BooleanVar(value=s.get('guard_enabled', False))
         v_verify = tk.BooleanVar(value=s.get('steam_post_verify', False))
+        v_manual = tk.BooleanVar(value=s.get('steam_verify_manual', False))
+        v_e_verify = tk.BooleanVar(value=s.get('epic_post_verify', False))
+        v_e_manual = tk.BooleanVar(value=s.get('epic_verify_manual', False))
         v_task = tk.BooleanVar(value=s.get('task_mode', False))
+        def make_check(text, var, command=None, indent=28,
+                       border_color=None):
+            cb = ctk.CTkCheckBox(
+                dlg, text=text, variable=var, onvalue=True, offvalue=False,
+                command=command,
+                font=self.fonts['button'], text_color=C['text'],
+                text_color_disabled=C['text3'],
+                fg_color=C['accent'], hover_color=C['accent2'],
+                border_color=border_color or C['text3'],
+                checkmark_color='#ffffff',
+                corner_radius=6)
+            cb.pack(anchor='w', padx=indent, pady=(0, 6))
+            return cb
 
         head_font = ctk.CTkFont(family=FONT, size=16, weight='bold')
         ctk.CTkLabel(dlg, text='设置', font=head_font,
@@ -996,7 +1012,7 @@ class App:
                 font=self.fonts['button'], text_color=C['text'],
                 text_color_disabled=C['text3'],
                 fg_color=C['accent'], hover_color=C['accent2'],
-                border_color=C['border'], checkmark_color='#ffffff',
+                border_color=C['text3'], checkmark_color='#ffffff',
                 corner_radius=6)
             cb.pack(anchor='w', padx=28, pady=(0, 6))
             lbl = ctk.CTkLabel(
@@ -1010,32 +1026,87 @@ class App:
                   '开启后写入开机启动项；关闭后移除启动项和计划任务，行为与之前版本一致。',
                   v_guard)
 
-        def on_task_change():
-            # 勾选计划任务轻量巡检时，自动取消并禁用 Steam 启动后校验
-            if v_task.get():
+        def refresh_verify_state():
+            # 计划任务轻量巡检不常驻，不支持启动后校验；主开关未勾选时二级开关不可用
+            allow_verify = not v_task.get()
+            if not allow_verify:
                 v_verify.set(False)
-                cb_verify.configure(state='disabled', border_color=C['text3'])
-                lbl_verify.configure(text_color=C['text3'])
-            else:
-                cb_verify.configure(state='normal', border_color=C['border'])
-                lbl_verify.configure(text_color=C['text2'])
+                v_e_verify.set(False)
+            cb_verify.configure(
+                state='normal' if allow_verify else 'disabled',
+                border_color=C['text3'] if allow_verify else C['border'])
+            lbl_verify.configure(text_color=C['text2'] if allow_verify else C['text3'])
+            allow_manual = allow_verify and v_verify.get()
+            if not allow_manual:
+                v_manual.set(False)
+            cb_manual.configure(
+                state='normal' if allow_manual else 'disabled',
+                border_color=C['text3'] if allow_manual else C['border'])
+            lbl_manual.configure(text_color=C['text2'] if allow_manual else C['text3'])
+            cb_e_verify.configure(
+                state='normal' if allow_verify else 'disabled',
+                border_color=C['text3'] if allow_verify else C['border'])
+            lbl_e_verify.configure(text_color=C['text2'] if allow_verify else C['text3'])
+            allow_e_manual = allow_verify and v_e_verify.get()
+            if not allow_e_manual:
+                v_e_manual.set(False)
+            cb_e_manual.configure(
+                state='normal' if allow_e_manual else 'disabled',
+                border_color=C['text3'] if allow_e_manual else C['border'])
+            lbl_e_manual.configure(text_color=C['text2'] if allow_e_manual else C['text3'])
 
-        cb_verify, lbl_verify = add_check(
-            'Steam 启动后校验并自动二次修复',
-            '仅常驻守护模式可用，且只对 LibCN 自己启动的 Steam 生效（脚本「启动Steam并汉化」'
-            '或一键汉化）：启动后若发现名字被同步改回，会自动关闭 Steam、修复再启动。'
-            '你手动打开的 Steam 或正在玩游戏时绝不会自动重启，只等 Steam 退出后修复。'
-            '开启下面的「计划任务轻量巡检」时会自动取消并禁用此项。',
-            v_verify)
+        def on_task_change():
+            refresh_verify_state()
+
+        def on_verify_change():
+            refresh_verify_state()
+
+        cb_verify = make_check('Steam 启动后校验并自动二次修复', v_verify,
+                               command=on_verify_change)
+        lbl_verify = ctk.CTkLabel(
+            dlg, text='仅常驻守护模式可用：Steam 启动后若发现名字被同步改回且没在玩游戏，'
+                      '会自动关闭、修复再启动；默认只对 LibCN 启动的 Steam 生效，'
+                      '玩游戏时绝不重启。开启计划任务巡检时此项自动禁用。',
+            font=self.fonts['base'], text_color=C['text2'], anchor='w',
+            wraplength=w - 90, justify='left')
+        lbl_verify.pack(anchor='w', padx=(52, 28), pady=(0, 8))
+
+        cb_manual = make_check('手动启动 Steam 时也自动二次修复', v_manual,
+                               indent=52)
+        lbl_manual = ctk.CTkLabel(
+            dlg, text='二级开关，默认关闭：手动打开 Steam 时发现名字被改回，只记日志、'
+                      '等退出后修复；勾选后在没玩游戏时也会自动关闭 → 修复 → 重启。',
+            font=self.fonts['base'], text_color=C['text2'], anchor='w',
+            wraplength=w - 122, justify='left')
+        lbl_manual.pack(anchor='w', padx=(76, 28), pady=(0, 10))
+
+        cb_e_verify = make_check('Epic 启动后校验并自动二次修复', v_e_verify,
+                                 command=on_verify_change)
+        lbl_e_verify = ctk.CTkLabel(
+            dlg, text='仅常驻守护模式可用：Epic 启动后若发现名字被同步改回且没在玩游戏，'
+                      '会自动关闭、修复再启动；默认只对 LibCN 启动的 Epic 生效，'
+                      '玩游戏时绝不重启。开启计划任务巡检时此项自动禁用。',
+            font=self.fonts['base'], text_color=C['text2'], anchor='w',
+            wraplength=w - 90, justify='left')
+        lbl_e_verify.pack(anchor='w', padx=(52, 28), pady=(0, 8))
+
+        cb_e_manual = make_check('手动启动 Epic 时也自动二次修复', v_e_manual,
+                                 indent=52)
+        lbl_e_manual = ctk.CTkLabel(
+            dlg, text='二级开关，默认关闭：手动打开 Epic 时发现名字被改回，只记日志、'
+                      '等退出后修复；勾选后在没玩游戏时也会自动关闭 → 修复 → 重启。',
+            font=self.fonts['base'], text_color=C['text2'], anchor='w',
+            wraplength=w - 122, justify='left')
+        lbl_e_manual.pack(anchor='w', padx=(76, 28), pady=(0, 10))
+
         add_check('使用计划任务轻量巡检',
                   '注册 Windows 计划任务，登录时 + 每 10 分钟静默检查一次，只在平台未运行时修复；'
                   '每次 1 秒内结束，不常驻后台进程（任务管理器里看不到 LibCN），资源占用几乎为 0。'
-                  '此模式不支持「Steam 启动后校验」，勾选后会自动取消并禁用上面的勾选。'
+                  '此模式不支持「Steam / Epic 启动后校验」，勾选后会自动取消并禁用上面的勾选。'
                   '取消此项则改用常驻守护：后台有一个 LibCN 进程（内存约 20–30MB），平台退出后立即修复。',
                   v_task, command=on_task_change)
 
-        if v_task.get():
-            on_task_change()
+        refresh_verify_state()
 
         ctk.CTkLabel(
             dlg, text='守护进程只做轻量轮询，不加载界面库；修复前会自动备份，'
@@ -1051,6 +1122,9 @@ class App:
             new = {
                 'guard_enabled': v_guard.get(),
                 'steam_post_verify': v_verify.get(),
+                'steam_verify_manual': v_manual.get(),
+                'epic_post_verify': v_e_verify.get(),
+                'epic_verify_manual': v_e_manual.get(),
                 'task_mode': v_task.get(),
             }
             ok, msg = libcn_guard.apply_settings(new)

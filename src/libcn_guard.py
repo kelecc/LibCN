@@ -32,6 +32,9 @@ DEFAULT_SETTINGS = {
     'guard_enabled': False,      # 总开关：开机自启动并自动修复
     'task_mode': False,          # True=计划任务轻量巡检；False=常驻后台守护
     'steam_post_verify': False,  # Steam 启动后校验，发现被改回时自动二次修复（仅常驻守护模式）
+    'steam_verify_manual': False,  # 二级开关：手动启动 Steam 时也自动二次修复（无游戏运行时）
+    'epic_post_verify': False,   # Epic 启动后校验，发现被改回时自动二次修复（仅常驻守护模式）
+    'epic_verify_manual': False,  # 二级开关：手动启动 Epic 时也自动二次修复（无游戏运行时）
 }
 
 _mutex_handle = None
@@ -40,10 +43,15 @@ _mutex_handle = None
 # ------------------------------------------------------------ 设置与状态
 
 def _normalize_settings(d):
-    """计划任务轻量巡检不常驻进程，不支持 Steam 启动后校验，这里统一强制关闭"""
+    """计划任务轻量巡检不常驻进程，不支持启动后校验；二级开关依赖对应一级开关"""
     out = {k: bool(d.get(k, DEFAULT_SETTINGS[k])) for k in DEFAULT_SETTINGS}
     if out['task_mode']:
         out['steam_post_verify'] = False
+        out['epic_post_verify'] = False
+    if not out['steam_post_verify']:
+        out['steam_verify_manual'] = False
+    if not out['epic_post_verify']:
+        out['epic_verify_manual'] = False
     return out
 
 
@@ -156,15 +164,68 @@ def _epic_running(procs=None):
     return 'epicgameslauncher.exe' in procs
 
 
-def _steam_launch_intent(max_age=180):
-    """Steam 是否是在最近 max_age 秒内由 LibCN 自己启动的（脚本/一键汉化）"""
+def _launch_intent(name, max_age=180):
+    """平台是否是在最近 max_age 秒内由 LibCN 自己启动的（脚本/一键汉化）"""
     try:
-        p = os.path.join(DATA_DIR, 'steam_launch.intent')
+        p = os.path.join(DATA_DIR, '%s_launch.intent' % name)
         with open(p, encoding='utf-8') as fp:
             ts = float(fp.read().strip())
         return 0 <= time.time() - ts <= max_age
     except Exception:
         return False
+
+
+def _steam_launch_intent(max_age=180):
+    return _launch_intent('steam', max_age)
+
+
+def _epic_launch_intent(max_age=300):
+    return _launch_intent('epic', max_age)
+
+
+def _any_process_under(prefixes):
+    """是否有正在运行的进程，其可执行文件路径位于给定目录/路径前缀下"""
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+    k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32FirstW.restype = wt.BOOL
+    k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32NextW.restype = wt.BOOL
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [
+        ctypes.c_void_p, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = wt.BOOL
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = wt.BOOL
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            pid = entry.th32ProcessID
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+            if not pid:
+                continue
+            h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                continue
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wt.DWORD(1024)
+                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    path = os.path.normcase(os.path.abspath(buf.value))
+                    if any(path.startswith(pre) for pre in prefixes):
+                        return True
+            finally:
+                k32.CloseHandle(h)
+    finally:
+        k32.CloseHandle(snap)
+    return False
 
 
 def _steam_game_running():
@@ -199,49 +260,50 @@ def _steam_game_running():
                 prefixes.append(p + os.sep)
         if not prefixes:
             return False
-        k32 = ctypes.windll.kernel32
-        k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-        k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
-        k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
-        k32.Process32FirstW.restype = wt.BOOL
-        k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
-        k32.Process32NextW.restype = wt.BOOL
-        k32.OpenProcess.restype = ctypes.c_void_p
-        k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
-        k32.QueryFullProcessImageNameW.argtypes = [
-            ctypes.c_void_p, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
-        k32.QueryFullProcessImageNameW.restype = wt.BOOL
-        k32.CloseHandle.argtypes = [ctypes.c_void_p]
-        k32.CloseHandle.restype = wt.BOOL
-        snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
-        if not snap or snap == ctypes.c_void_p(-1).value:
-            return False
-        try:
-            entry = _PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(entry)
-            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
-            while ok:
-                pid = entry.th32ProcessID
-                ok = k32.Process32NextW(snap, ctypes.byref(entry))
-                if not pid:
-                    continue
-                h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
-                if not h:
+        return _any_process_under(prefixes)
+    except Exception:
+        return False
+
+
+def _epic_game_running():
+    """是否有 Epic 游戏正在运行（按已安装清单的安装目录匹配进程路径）"""
+    try:
+        pd = os.path.join(
+            os.environ.get('ProgramData') or r'C:\ProgramData',
+            'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
+        prefixes = []
+        if os.path.isdir(pd):
+            for fn in os.listdir(pd):
+                if not fn.lower().endswith('.item'):
                     continue
                 try:
-                    buf = ctypes.create_unicode_buffer(1024)
-                    size = wt.DWORD(1024)
-                    if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                        path = os.path.normcase(os.path.abspath(buf.value))
-                        if any(path.startswith(pre) for pre in prefixes):
-                            return True
-                finally:
-                    k32.CloseHandle(h)
-        finally:
-            k32.CloseHandle(snap)
+                    d = json.load(open(os.path.join(pd, fn), encoding='utf-8'))
+                except Exception:
+                    continue
+                loc = d.get('InstallLocation') or ''
+                if loc:
+                    prefixes.append(os.path.normcase(
+                        os.path.abspath(loc)) + os.sep)
+        # 新版清单目录不存在时退回 LauncherInstalled.dat
+        if not prefixes:
+            dat = os.path.join(
+                os.environ.get('ProgramData') or r'C:\ProgramData',
+                'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')
+            try:
+                lst = json.load(open(dat, encoding='utf-8')).get(
+                    'InstallationList') or []
+                for it in lst:
+                    loc = it.get('InstallLocation') or ''
+                    if loc:
+                        prefixes.append(os.path.normcase(
+                            os.path.abspath(loc)) + os.sep)
+            except Exception:
+                pass
+        if not prefixes:
+            return False
+        return _any_process_under(prefixes)
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _acquire_daemon_mutex():
@@ -569,7 +631,7 @@ def apply_settings(new_settings):
         install_once_autostart()
         start_once_process()
         return True, ('已开启计划任务轻量巡检（登录时 + 每 10 分钟静默检查一次）；'
-                      'Steam 启动后校验仅常驻守护模式支持，已自动关闭')
+                      'Steam / Epic 启动后校验仅常驻守护模式支持，已自动关闭')
     remove_scheduled_task()
     install_watch_autostart()
     start_watch_daemon()
@@ -628,8 +690,11 @@ def run_daemon():
 
     steam_started_at = time.time() if steam_run else 0
     steam_verify_done = True      # 守护启动时 Steam 已运行：本会话不做启动后校验
+    epic_started_at = time.time() if epic_run else 0
+    epic_verify_done = True       # 守护启动时 Epic 已运行：本会话不做启动后校验
     last_periodic = time.time()
     last_verify_at = 0
+    last_epic_verify_at = 0
 
     while True:
         time.sleep(5)
@@ -675,7 +740,8 @@ def run_daemon():
                 # 安全限制：只有“这次 Steam 是 LibCN 自己启动的”且“没有游戏在运行”时
                 # 才允许自动关闭并重启 Steam；用户手动打开的 Steam 或正在玩游戏时
                 # 一律不打断，等 Steam 退出后由退出检测自动修复。
-                if not _steam_launch_intent():
+                manual_ok = bool(s.get('steam_verify_manual'))
+                if not _steam_launch_intent() and not manual_ok:
                     _log('Steam 启动后校验发现 %d 项被改回，但 Steam 不是由 LibCN 启动，'
                          '不自动重启，待 Steam 退出后修复' % pending)
                 elif _steam_game_running():
@@ -697,6 +763,43 @@ def run_daemon():
                             steam_verify_done = True
                     except Exception as e:
                         _log('Steam 启动后二次修复失败：%s' % e)
+
+        # Epic 启动后校验：Epic 启动/入库时会重写缓存，发现被改回时按安全规则二次修复
+        if not epic_run and e_run:
+            epic_started_at = now
+            epic_verify_done = not s.get('epic_post_verify')
+        if (e_run and not epic_verify_done
+                and s.get('epic_post_verify')
+                and now - epic_started_at >= 30):
+            epic_verify_done = True
+            try:
+                pending = _epic_pending()
+            except Exception:
+                pending = 0
+            if pending > 0:
+                manual_ok = bool(s.get('epic_verify_manual'))
+                if not _epic_launch_intent() and not manual_ok:
+                    _log('Epic 启动后校验发现 %d 项被改回，但 Epic 不是由 LibCN 启动，'
+                         '不自动重启，待 Epic 退出后修复' % pending)
+                elif _epic_game_running():
+                    _log('Epic 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
+                         '不自动重启，待 Epic 退出后修复' % pending)
+                elif now - last_epic_verify_at >= 180:
+                    last_epic_verify_at = now
+                    _log('Epic 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
+                    try:
+                        import libcn_core as core
+                        if core.close_epic():
+                            _repair_platform('epic')
+                            state['epic_sig'] = _epic_signature()
+                            state['epic_checked_at'] = time.time()
+                            save_state(state)
+                            core.launch_epic()
+                            e_run = 'epicgameslauncher.exe' in process_names()
+                            epic_started_at = 0
+                            epic_verify_done = True
+                    except Exception as e:
+                        _log('Epic 启动后二次修复失败：%s' % e)
 
         # 平台未运行期间定期检查文件变化（例如其它程序改了缓存 / 更新了词表）
         if now - last_periodic >= 30:

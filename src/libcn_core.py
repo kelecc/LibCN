@@ -628,6 +628,17 @@ def launch_epic():
         r'%LOCALAPPDATA%\Epic Games\Launcher\EpicGamesLauncher.exe')
     if not os.path.exists(exe):
         return False
+    # 记录本次 Epic 是 LibCN 自己启动的，守护进程只对这类启动做“启动后校验并重启”
+    try:
+        import time
+        dd = os.path.join(
+            os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
+        os.makedirs(dd, exist_ok=True)
+        with open(os.path.join(dd, 'epic_launch.intent'), 'w',
+                  encoding='utf-8') as fp:
+            fp.write(str(time.time()))
+    except Exception:
+        pass
     if getattr(sys, 'frozen', False):
         # PyInstaller onedir 会把 _internal 加进 PATH，子进程 Epic 若继承了这个 PATH，
         # 会加载并锁住我们目录里的 VCRUNTIME140.dll 等运行库，导致以后无法重新打包。

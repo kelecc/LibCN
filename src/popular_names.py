@@ -3749,6 +3749,7 @@ POPULAR = {
     "Guns, Gore & Cannoli": "枪，血，黑手党",
     "The Imperial Gatekeeper": "帝国入境所",
     "Sea of Stars": "星之海",
+    "Sea of Stars: Sunset Edition": "星之海：日落版",
     "Cafe Master Story": "创意咖啡店物语",
     "Drawquarium": "Drawquarium 画个水族馆：鱼你箱绘",
     "Monster Hunter Stories 2: Wings of Ruin": "怪物猎人物语2：破灭之翼",
