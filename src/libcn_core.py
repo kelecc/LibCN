@@ -22,6 +22,8 @@ import unicodedata
 import libcn_update
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# 隐藏子进程控制台窗口（打包成无控制台程序后调用 tasklist/taskkill 不闪黑框）
+_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 # 源码运行时项目根目录是 src 的上一级；
 # PyInstaller(on edir) 运行时资源/配置/备份应位于 exe 同级目录，
 # 而不是 _internal 目录。
@@ -64,7 +66,8 @@ def epic_running():
     try:
         out = subprocess.run(
             ['tasklist', '/FI', 'IMAGENAME eq EpicGamesLauncher.exe'],
-            capture_output=True, text=True, encoding='gbk', errors='replace')
+            capture_output=True, text=True, encoding='gbk', errors='replace',
+            creationflags=_NO_WINDOW)
         return 'EpicGamesLauncher.exe' in out.stdout
     except Exception:
         return False
@@ -73,7 +76,7 @@ def epic_running():
 def close_epic(wait=8):
     """只结束 Epic 自己的进程树，不再误杀其它程序的 WebView2 进程。"""
     subprocess.run(['taskkill', '/F', '/T', '/IM', 'EpicGamesLauncher.exe'],
-                   capture_output=True)
+                   capture_output=True, creationflags=_NO_WINDOW)
     import time
     for _ in range(wait * 2):
         if not epic_running():

@@ -38,6 +38,8 @@ DEFAULT_SETTINGS = {
 }
 
 _mutex_handle = None
+# 隐藏子进程控制台窗口（调用 schtasks 等控制台程序时不闪黑框）
+_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
 
 # ------------------------------------------------------------ 设置与状态
@@ -555,7 +557,8 @@ def install_scheduled_task():
         res = subprocess.run(
             ['schtasks', '/Create', '/TN', TASK_NAME, '/TR', tr,
              '/SC', 'MINUTE', '/MO', '10', '/F'],
-            capture_output=True, text=True, encoding='gbk', errors='replace')
+            capture_output=True, text=True, encoding='gbk', errors='replace',
+            creationflags=_NO_WINDOW)
         if res.returncode == 0:
             return True, ''
         return False, (res.stderr or res.stdout or 'schtasks 返回错误').strip()
@@ -567,7 +570,8 @@ def remove_scheduled_task():
     try:
         subprocess.run(['schtasks', '/Delete', '/TN', TASK_NAME, '/F'],
                        capture_output=True, text=True,
-                       encoding='gbk', errors='replace')
+                       encoding='gbk', errors='replace',
+                       creationflags=_NO_WINDOW)
     except Exception:
         pass
 
@@ -575,7 +579,7 @@ def remove_scheduled_task():
 def _scheduled_task_exists():
     try:
         res = subprocess.run(['schtasks', '/Query', '/TN', TASK_NAME],
-                             capture_output=True)
+                             capture_output=True, creationflags=_NO_WINDOW)
         return res.returncode == 0
     except Exception:
         return False
@@ -677,6 +681,7 @@ def run_daemon():
         return 0
     if not _acquire_daemon_mutex():
         return 0
+    _log('守护进程已启动（pid=%d）' % os.getpid())
     state = load_state()
     procs = process_names()
     steam_run = 'steam.exe' in procs
@@ -693,8 +698,7 @@ def run_daemon():
     epic_started_at = time.time() if epic_run else 0
     epic_verify_done = True       # 守护启动时 Epic 已运行：本会话不做启动后校验
     last_periodic = time.time()
-    last_verify_at = 0
-    last_epic_verify_at = 0
+    steam_exit_retry = False
 
     while True:
         time.sleep(5)
@@ -708,21 +712,43 @@ def run_daemon():
 
         # 平台退出：等子进程收尾后自动修复
         if steam_run and not s_run:
+            steam_exit_retry = False
             for _ in range(10):
                 if 'steamwebhelper.exe' not in process_names():
                     break
                 time.sleep(0.5)
             time.sleep(2.0)
-            if 'steam.exe' not in process_names():
+            if 'steam.exe' in process_names():
+                _log('Steam 退出后很快又重新启动，跳过本次退出修复')
+            elif 'steamwebhelper.exe' in process_names():
+                _log('Steam 已退出但子进程尚未收尾，稍后重试修复')
+                steam_exit_retry = True
+            else:
                 n = _check_platform('steam', state)
                 if n:
                     _log('Steam 退出后自动修复 %d 项' % n)
+                else:
+                    _log('Steam 退出后检查：无需修复')
+        if steam_exit_retry:
+            if s_run:
+                steam_exit_retry = False
+            elif 'steamwebhelper.exe' not in process_names():
+                n = _check_platform('steam', state)
+                steam_exit_retry = False
+                if n:
+                    _log('Steam 退出后自动修复 %d 项' % n)
+                else:
+                    _log('Steam 退出后检查：无需修复')
         if epic_run and not e_run:
             time.sleep(1.5)
-            if 'epicgameslauncher.exe' not in process_names():
+            if 'epicgameslauncher.exe' in process_names():
+                _log('Epic 退出后很快又重新启动，跳过本次退出修复')
+            else:
                 n = _check_platform('epic', state)
                 if n:
                     _log('Epic 退出后自动修复 %d 项' % n)
+                else:
+                    _log('Epic 退出后检查：无需修复')
 
         # Steam 启动后校验：处理启动同步把刚改好的名字又覆盖回去的情况
         if not steam_run and s_run:
@@ -736,6 +762,8 @@ def run_daemon():
                 pending = _steam_pending()
             except Exception:
                 pending = 0
+            if pending <= 0:
+                _log('Steam 启动后校验：未发现被改回条目')
             if pending > 0:
                 # 安全限制：只有“这次 Steam 是 LibCN 自己启动的”且“没有游戏在运行”时
                 # 才允许自动关闭并重启 Steam；用户手动打开的 Steam 或正在玩游戏时
@@ -747,8 +775,7 @@ def run_daemon():
                 elif _steam_game_running():
                     _log('Steam 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
                          '不自动重启，待 Steam 退出后修复' % pending)
-                elif now - last_verify_at >= 180:
-                    last_verify_at = now
+                else:
                     _log('Steam 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
                     try:
                         import steam_store
@@ -757,10 +784,14 @@ def run_daemon():
                             state['steam_sig'] = _steam_signature()
                             state['steam_checked_at'] = time.time()
                             save_state(state)
-                            steam_store.launch_steam()
-                            s_run = 'steam.exe' in process_names()
+                            launched = steam_store.launch_steam()
+                            # 重新启动的这一次视为 LibCN 自己拉起的会话，不再重复触发校验；
+                            # 否则下一次启动检测会把刚拉起的 Steam 当成新启动，可能陷入重启循环
+                            s_run = True if launched else ('steam.exe' in process_names())
                             steam_started_at = 0
                             steam_verify_done = True
+                        else:
+                            _log('Steam 启动后二次修复失败：无法关闭 Steam')
                     except Exception as e:
                         _log('Steam 启动后二次修复失败：%s' % e)
 
@@ -776,6 +807,8 @@ def run_daemon():
                 pending = _epic_pending()
             except Exception:
                 pending = 0
+            if pending <= 0:
+                _log('Epic 启动后校验：未发现被改回条目')
             if pending > 0:
                 manual_ok = bool(s.get('epic_verify_manual'))
                 if not _epic_launch_intent() and not manual_ok:
@@ -784,8 +817,7 @@ def run_daemon():
                 elif _epic_game_running():
                     _log('Epic 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
                          '不自动重启，待 Epic 退出后修复' % pending)
-                elif now - last_epic_verify_at >= 180:
-                    last_epic_verify_at = now
+                else:
                     _log('Epic 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
                     try:
                         import libcn_core as core
@@ -794,10 +826,12 @@ def run_daemon():
                             state['epic_sig'] = _epic_signature()
                             state['epic_checked_at'] = time.time()
                             save_state(state)
-                            core.launch_epic()
-                            e_run = 'epicgameslauncher.exe' in process_names()
+                            launched = core.launch_epic()
+                            e_run = True if launched else ('epicgameslauncher.exe' in process_names())
                             epic_started_at = 0
                             epic_verify_done = True
+                        else:
+                            _log('Epic 启动后二次修复失败：无法关闭 Epic')
                     except Exception as e:
                         _log('Epic 启动后二次修复失败：%s' % e)
 
@@ -810,6 +844,7 @@ def run_daemon():
                 _check_platform('epic', state)
 
         steam_run, epic_run = s_run, e_run
+    _log('守护进程已退出')
     return 0
 
 

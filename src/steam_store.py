@@ -20,6 +20,8 @@ import steam_appinfo
 ROOT = core.ROOT
 BACKUP_ROOT = os.path.join(ROOT, 'backups_steam')
 SOURCES_FILE = os.path.join(ROOT, 'steam_sources.json')
+# 隐藏子进程控制台窗口（打包成无控制台程序后调用 tasklist/taskkill 不闪黑框）
+_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
 
 # ------------------------------------------------------------ 定位 Steam 与库目录
@@ -135,7 +137,8 @@ def steam_running():
     try:
         out = subprocess.run(
             ['tasklist', '/FI', 'IMAGENAME eq steam.exe'],
-            capture_output=True, text=True, encoding='gbk', errors='replace')
+            capture_output=True, text=True, encoding='gbk', errors='replace',
+            creationflags=_NO_WINDOW)
         return 'steam.exe' in out.stdout.lower()
     except Exception:
         return False
@@ -145,7 +148,8 @@ def _steam_helpers_running():
     try:
         out = subprocess.run(
             ['tasklist', '/FI', 'IMAGENAME eq steamwebhelper.exe'],
-            capture_output=True, text=True, encoding='gbk', errors='replace')
+            capture_output=True, text=True, encoding='gbk', errors='replace',
+            creationflags=_NO_WINDOW)
         return 'steamwebhelper.exe' in out.stdout.lower()
     except Exception:
         return False
@@ -177,7 +181,7 @@ def close_steam(wait=15):
 
     if steam_running():
         subprocess.run(['taskkill', '/F', '/T', '/IM', 'steam.exe'],
-                       capture_output=True)
+                       capture_output=True, creationflags=_NO_WINDOW)
         for _ in range(12):
             if not steam_running():
                 break
@@ -190,7 +194,7 @@ def close_steam(wait=15):
         time.sleep(0.5)
     if _steam_helpers_running():
         subprocess.run(['taskkill', '/F', '/IM', 'steamwebhelper.exe'],
-                       capture_output=True)
+                       capture_output=True, creationflags=_NO_WINDOW)
         time.sleep(0.8)
 
     # 给 Steam 留一点释放 IPC / 缓存文件句柄的时间
