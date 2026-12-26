@@ -201,8 +201,20 @@ _EDITION_SUFFIXES = (
     'standard edition', 'game of the year edition', 'goty edition',
     "collector's edition", 'collectors edition', "founder's edition",
     'founders edition', 'deluxe pack', 'starter pack', 'ultimate pack',
+    'deathinitive edition', 'warmastered edition', 'remastered edition',
+    'anniversary edition', 'special edition', 'legendary edition',
+    'hd remastered', 'hd remaster', 'hd edition', 'classic edition',
+    "director's cut edition", "director's cut", 'directors cut',
+    'remastered', 'remaster', 'legacy mode', 'vr edition', 'hd',
     'edition',
 )
+# 末尾括号里的年份或版本词：FINAL FANTASY VII (2013) / Mafia II (Classic)
+_PAREN_SUFFIX_RE = re.compile(
+    r'\s*\((?:'
+    r'(?:19|20)\d{2}'
+    r'|classic|remastered|remaster|deluxe|complete|definitive|ultimate'
+    r'|goty|game of the year|enhanced|anniversary|vr|hd'
+    r')\)\s*$')
 # 常见品牌前缀：Epic 有时带、Steam 有时不带
 _NAME_PREFIXES = (
     "tom clancy's ", 'tom clancys ',
@@ -223,6 +235,12 @@ def canon_name(s):
         s = s.replace(ch, '')
     s = unicodedata.normalize('NFKC', s)
     s = s.lower().replace('&', ' and ')
+    # 去掉末尾括号里的年份/版本词（可能叠加多个）
+    while True:
+        m = _PAREN_SUFFIX_RE.search(s)
+        if not m or not s[:m.start()].strip():
+            break
+        s = s[:m.start()].rstrip()
     s = s.replace('\u2019', "'").replace('\u2018', "'")
     s = s.replace("'", '')
     s = s.replace('_', ' ')
@@ -369,6 +387,66 @@ class Lookup:
         if appid is not None and self.appid_map:
             return self.appid_map.get(str(appid), '') or ''
         return ''
+
+
+_MIX_LATIN_RE = re.compile(r'[A-Za-z]')
+_MIX_CJK_RE = re.compile(r'[\u4e00-\u9fff]')
+_MIX_PAREN_RE = re.compile(r'[\(（\[【]([^()（）\[\]【】]*)[\)）\]】]')
+_MIX_SPLIT_RE = re.compile(r'\s*[:：|]\s*|\s+[-–—]\s+')
+
+
+def _mix_cn_core(s):
+    """只保留中文和数字用于比较：忽略空格、标点、英文"""
+    return re.sub(r'[^0-9\u4e00-\u9fff]+', '', s or '')
+
+
+def _mixed_candidates(title):
+    """提取标题里可能的英文全名片段与剩余中文部分"""
+    for m in _MIX_PAREN_RE.finditer(title):
+        inner = m.group(1).strip()
+        if inner and _MIX_LATIN_RE.search(inner) and not _MIX_CJK_RE.search(inner):
+            rem = (title[:m.start()] + ' ' + title[m.end():]).strip()
+            rem = rem.strip(' -–—:|：,，/')
+            if rem and _MIX_CJK_RE.search(rem):
+                yield inner, rem
+    parts = _MIX_SPLIT_RE.split(title)
+    if len(parts) == 2:
+        a, b = parts[0].strip(), parts[1].strip()
+        for cand, rem in ((a, b), (b, a)):
+            if (cand and rem and _MIX_LATIN_RE.search(cand)
+                    and not _MIX_CJK_RE.search(cand) and _MIX_CJK_RE.search(rem)):
+                yield cand, rem.strip(' -–—:|：,，/')
+    m = re.match(r"^([A-Za-z][A-Za-z0-9'&.,!?+\- ]*?)\s+(?=[\u4e00-\u9fff])", title)
+    if m:
+        cand = m.group(1).strip()
+        rem = title[m.end():].strip()
+        if cand and rem:
+            yield cand, rem
+    m = re.search(r"(?<=[\u4e00-\u9fff])\s+([A-Za-z][A-Za-z0-9'&.,!?+\- ]*)$", title)
+    if m:
+        cand = m.group(1).strip()
+        rem = title[:m.start()].strip()
+        if cand and rem:
+            yield cand, rem
+
+
+def mixed_cleanup(title, lookup=None):
+    """
+    中英混写清理：标题同时含中文全名和英文全名（如 "纪念碑谷 (Monument Valley)"）时，
+    若英文片段的词表译名与中文部分一致，则去掉英文片段，返回 (清理后名称, 英文原名)。
+    无法确认是同一名字时原样返回 (title, '')，避免误删品牌/缩写。
+    """
+    if not title or not has_cn(title) or not _MIX_LATIN_RE.search(title):
+        return title, ''
+    if lookup is None:
+        lookup = Lookup('epic')
+    for cand, rem in _mixed_candidates(title):
+        zh = lookup.zh(cand)
+        if not zh or not has_cn(zh):
+            continue
+        if _mix_cn_core(zh) and _mix_cn_core(zh) == _mix_cn_core(rem):
+            return rem, cand
+    return title, ''
 
 
 def _pair_key(pair, scope=''):
@@ -534,6 +612,17 @@ def apply_to_cache(lookup=None, progress=None):
             pair = (it.get('namespace'), it.get('id'))
             en = original_title(pair, t, 'c')
             if en is None:
+                # 中英混写（如 "纪念碑谷 (Monument Valley)"）：英文部分译名与中文一致时清理成纯中文
+                cleaned, cand = mixed_cleanup(t, lookup)
+                if cleaned != t:
+                    it['title'] = cleaned
+                    n += 1
+                    if cand:
+                        key = _pair_key(pair, 'c')
+                        if key and sources.get(key) != cand:
+                            sources[key] = cand
+                            changed_sources = True
+                    continue
                 # 已是中文（官方译名或历史写入）且无法反查，保留不动；
                 # 同一条目的 library 记录也不再用内置词表覆盖。
                 if has_cn(t):
@@ -568,6 +657,11 @@ def apply_to_cache(lookup=None, progress=None):
                 continue
             en = original_title(pair, t, 'l')
             zh = lookup.zh(en) if en else None
+            if en is None:
+                cleaned, cand = mixed_cleanup(t, lookup)
+                if cleaned != t:
+                    en = cand
+                    zh = cleaned
             if en:
                 key = _pair_key(pair, 'l')
                 if key and sources.get(key) != en:

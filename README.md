@@ -1,4 +1,4 @@
-# LibCN 库译
+﻿# LibCN 库译
 
 以 **Steam** 为主、同时支持 **Epic** 的游戏库中文名管理工具：把游戏库里的英文名换成中文，两个平台共用一个工具和一份词表，支持手动编辑、批量汉化、备份还原。
 ## Steam和Epic客户端更新同步会覆盖掉已汉化的文件，没招，只能再次点击一键汉化再汉化一次！
@@ -177,7 +177,7 @@ Steam 游戏名来自两处（写入前都会备份，Steam 需先退出）：
 1. `user_names.json` —— 你在工具里手动填的（最高优先）
 2. 平台专属覆盖（`src/name_aliases.py` 的 `OVERRIDES` / 在线词表里的 `overrides`）
 3. 在线同步的 `data/names.json`（`%LOCALAPPDATA%\LibCN\synced_names.json`，24 小时自动检查一次，可在右上角手动「同步词表」）
-4. `src/libcn_names_cn.py` + `popular_names.py` —— 内置词表（5129 条，社区通行译名）
+4. `src/libcn_names_cn.py` + `popular_names.py` —— 内置词表（5220 条，社区通行译名）
 
 在线词表 JSON 含 `names`（英文名 -> 中文名）、`aliases`（跨平台英文名变体 -> 规范英文名）、`overrides`（按平台覆盖译名），由 `python export_names.py` 从仓库源码导出。
 
@@ -192,7 +192,7 @@ LibCN/
 │   ├── steam_appid_cn.py   # Steam 官方/社区中文名补充（appid -> 中文名）
 │   ├── libcn_gui.py        # 图形界面（默认 Steam，可切换 Epic）
 │   ├── libcn_update.py     # 更新检查 + 在线词表同步
-│   ├── libcn_names_cn.py   # 内置词表（5129 条）
+│   ├── libcn_names_cn.py   # 内置词表（5220 条）
 │   ├── popular_names.py    # 热门游戏补充词表
 │   ├── name_aliases.py     # 跨平台英文名别名 / 平台专属译名覆盖
 │   ├── patch_steam.py      # Steam 命令行版写入脚本
@@ -262,7 +262,8 @@ LibCN/
 
 - 自动守护新增 Epic 开关：「Epic 启动后校验并自动二次修复」及二级开关「手动启动 Epic 时也自动二次修复」，规则与 Steam 一致：仅常驻守护模式可用；默认只对 LibCN 自己启动的 Epic 生效，发现名字被同步改回且没有 Epic 游戏运行时才自动关闭 Epic、修复再启动；正在玩 Epic 游戏时绝不重启，等 Epic 退出后修复；开启计划任务轻量巡检时自动取消并禁用
 - 设置窗口优化：一级 / 二级勾选框配色区分（可选择深灰、禁止选择浅灰），精简说明文字并自适应窗口高度
-- 词表新增《星之海：日落版》（Sea of Stars: Sunset Edition），并清理 110 条中文名与英文原名相同的无效词条，共 5129 条
+- 词表新增《星之海：日落版》（Sea of Stars: Sunset Edition），并清理 110 条中文名与英文原名相同的无效词条
+- 根据用户反馈补充 90 条常见游戏词条（暗黑血统、王国保卫战、行尸走肉、火炬之光等，共 5220 条），并支持剥离末尾 `(2013)`、`(Classic)`、`Legacy Mode`、`Deathinitive/Warmastered Edition` 等年份/版本后缀
 
 ### v1.0.9 (2026-12-22)
 

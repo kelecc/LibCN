@@ -400,11 +400,19 @@ def apply_to_manifests(lookup=None, progress=None):
         disp = app_display.get(appid_int) if appid_int is not None else None
         # 手动译名优先（可能针对清单原名，也可能针对 appinfo 里的中文显示名）
         manual = lookup.manual_zh(en) or (lookup.manual_zh(disp) if disp else '')
+        cleaned_name, cand_name = ((core.mixed_cleanup(name, lookup)
+                                    if core.has_cn(name) else (name, '')))
         if manual:
             zh = manual
         elif disp and core.has_cn(disp):
             # appinfo 在 Steam 中文界面已经显示中文：清单同步成同名，避免版本名被缩写
-            zh = disp
+            cleaned_disp, cand_disp = core.mixed_cleanup(disp, lookup)
+            zh = cleaned_disp
+            if cand_disp:
+                en = cand_disp
+        elif cleaned_name != name:
+            zh = cleaned_name
+            en = cand_name
         else:
             zh = lookup.zh(en, appid=appid)
         manifest_rows.append((it, en, zh))
@@ -429,6 +437,8 @@ def apply_to_manifests(lookup=None, progress=None):
             appid = rec['appid']
             appid_str = str(appid)
             zh = manifest_zh.get(appid) or ''
+            src_en = ''
+            manual_hit = False
             if not zh and typ in ('Game', 'game'):
                 prev = sources.get(appid_str)
                 if prev and core.has_cn(name):
@@ -436,19 +446,32 @@ def apply_to_manifests(lookup=None, progress=None):
                 if not zh:
                     if core.has_cn(name):
                         zh = lookup.manual_zh(name)
+                        if zh:
+                            manual_hit = True
+                        else:
+                            cleaned, cand = core.mixed_cleanup(name, lookup)
+                            if cleaned != name:
+                                zh = cleaned
+                                src_en = cand
                     else:
                         zh = lookup.zh(name, appid=appid)
             if not zh and typ not in ('Game', 'game'):
                 zh = lookup.manual_zh(name)
+                manual_hit = bool(zh)
+            if zh and core.has_cn(zh) and not manual_hit:
+                cleaned_zh, cand_zh = core.mixed_cleanup(zh, lookup)
+                if cleaned_zh != zh:
+                    zh = cleaned_zh
+                    src_en = src_en or cand_zh
             if zh and zh != name:
-                plan.append((item, rec, name, zh))
+                plan.append((item, rec, name, zh, src_en))
             elif (typ in ('Game', 'game') and not core.has_cn(name)
                   and core.status_of(name) != 'zh'):
                 missed.append(name)
 
     if not items and not plan:
         return 0, [], ''
-    changed_files = sorted({item['path'] for item, _, _, _ in plan})
+    changed_files = sorted({item['path'] for item, _, _, _, _ in plan})
     bkdir = backup_current(items, changed_files)
 
     changed_ids = set()
@@ -478,11 +501,11 @@ def apply_to_manifests(lookup=None, progress=None):
 
     # 2) 未安装 / 家庭库游戏：改写 appinfo 分片缓存里的 common.name
     touched = set()
-    for item, rec, old_name, zh in plan:
+    for item, rec, old_name, zh, src_en in plan:
         if steam_appinfo.set_name(item['shard'], rec, zh):
             appid = str(rec['appid'])
             if old_name and not sources.get(appid):
-                sources[appid] = old_name
+                sources[appid] = src_en or old_name
                 changed_sources = True
             changed_ids.add(appid)
             touched.add(item['path'])

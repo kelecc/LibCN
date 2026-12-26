@@ -405,9 +405,11 @@ def _steam_pending():
             if zh and zh != t:
                 n += 1
         else:
-            # 已是中文（含官方中英混写）：只认用户手动指定的译名
+            # 已是中文（含官方中英混写）：用户手动译名或可清理的中英混写都算待修复
             zh = lk.manual_zh(t)
             if zh and zh != t:
+                n += 1
+            elif core.mixed_cleanup(t, lk)[0] != t:
                 n += 1
     return n
 
@@ -429,6 +431,8 @@ def _epic_pending():
         else:
             zh = lk.manual_zh(t)
             if zh and zh != t:
+                n += 1
+            elif core.mixed_cleanup(t, lk)[0] != t:
                 n += 1
     return n
 
