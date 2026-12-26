@@ -5,7 +5,7 @@
 """
 
 # 内置词表版本（修改词表时同步更新）；在线词表版本更新时才覆盖内置词表
-NAMES_VERSION = '2026-12-26T15:25:00'
+NAMES_VERSION = '2026-12-26T16:17:00'
 
 NAMES_CN = {
     "A Game Of Thrones: The Board Game Digital Edition": "权力的游戏：桌游数字版",
@@ -1101,6 +1101,7 @@ NAMES_CN = {
     "Resident Evil 7": "生化危机 7",
     "Resident Evil 7: Biohazard": "生化危机 7",
     "Resident Evil Village": "生化危机：村庄",
+    "Resident Evil Re:Verse": "生化危机：逆转",
     "Return of the Obra Dinn": "奥伯拉丁的回归",
     "Returnal": "死亡回归",
     "Reverse": "重返未来",
