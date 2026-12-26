@@ -35,7 +35,7 @@ def build_table():
 def main():
     table = build_table()
     data = {
-        'version': datetime.date.today().isoformat(),
+        'version': datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'),
         'count': len(table),
         'names': dict(sorted(table.items(), key=lambda kv: kv[0].lower())),
         # 跨平台英文名差异的别名（变体 -> 规范英文名）与平台专属译名覆盖

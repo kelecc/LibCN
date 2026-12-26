@@ -175,7 +175,7 @@ POPULAR = {
     "Rainbow Six Extraction": "彩虹六号：异种",
     "For Honor": "荣耀战魂",
     "Steep": "极限巅峰",
-    "Riders Republic": " Riders Republic  Riders 共和国",
+    "Riders Republic": "极限国度",
     "Skull and Bones": "碧海黑帆",
     "South Park: The Fractured But Whole": "南方公园：真理之杖",
     "South Park: The Stick of Truth": "南方公园：真理之杖",
@@ -323,7 +323,6 @@ POPULAR = {
     "Banished": "放逐之城",
     "Frostpunk": "冰汽时代",
     "Frostpunk 2": "冰汽时代 2",
-    "Dysmantle": "dysmantle",
     "Icarus": "伊卡洛斯",
     "The Long Dark": "漫漫长夜",
     "Frostborn": "霜裔",
@@ -441,7 +440,6 @@ POPULAR = {
     "Hotline Miami 2: Wrong Number": "迈阿密热线 2：空号",
     "Undertale": "传说之下",
     "Deltarune": "三角符文",
-    "Omori": "OMORI",
     "Papers, Please": "请出示证件",
     "Return of the Obra Dinn": "奥伯拉丁的回归",
     "Outer Wilds": "星际拓荒",
@@ -484,7 +482,6 @@ POPULAR = {
     "Phasmophobia": "恐鬼症",
     "Lethal Company": "致命公司",
     "Content Warning": "内容警告",
-    "Repo": "R.E.P.O.",
     "Devour": "吞噬",
     "The Exit 8": "8番出口",
     "Exit 8": "8番出口",
@@ -642,7 +639,7 @@ POPULAR = {
     "Crew Motorfest": "飙酷车神：轰鸣盛典",
     "Trackmania": "赛道狂飙",
     "Trackmania (2020)": "赛道狂飙 2020",
-    "Riders Republic": "Riders 共和国",
+    "Riders Republic": "极限国度",
     "Steep": "极限巅峰",
     "Tony Hawk's Pro Skater 1 + 2": "托尼霍克职业滑板 1+2",
     "Skate 3": "滑板 3",
@@ -883,7 +880,6 @@ POPULAR = {
     "Chained Together": "链在一起",
     "Content Warning": "内容警告",
     "Lethal Company": "致命公司",
-    "Repo": "R.E.P.O.",
     "Goose Goose Duck": "鹅鸭杀",
     "Among Us": "我们之中",
     "Dread Hunger": "恐惧饥饿",
@@ -1168,8 +1164,6 @@ POPULAR = {
     "Expeditions: A MudRunner Game": "远征：泥地奔驰",
     "Road Redemption": "公路救赎",
     "Trials": "特技摩托",
-    "Formula 1": "F1",
-    "Formula 2": "F2",
     "Drift": "漂移",
     "Rally": "拉力",
     "Rallye": "拉力",
@@ -1197,7 +1191,6 @@ POPULAR = {
     "Guild Wars": "激战",
     "Elder Scrolls Online": "上古卷轴 OL",
     "Star Wars: The Old Republic": "星球大战：旧共和国",
-    "Runescape": "RuneScape",
     "Old School Runescape": "老式 RuneScape",
     "Albion Online": "阿尔比恩",
     "Black Desert Online": "黑色沙漠",
@@ -5192,5 +5185,6 @@ POPULAR = {
 def norm(s):
     s = (s or '').lower()
     s = re.sub(r'[®™©《》]', '', s)
-    s = re.sub(r'[^a-z0-9]+', '', s)
+    # 保留中文：中英混写标题归一化后不能和纯英文键撞车
+    s = re.sub(r'[^a-z0-9\u4e00-\u9fff]+', '', s)
     return s

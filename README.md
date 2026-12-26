@@ -177,7 +177,7 @@ Steam 游戏名来自两处（写入前都会备份，Steam 需先退出）：
 1. `user_names.json` —— 你在工具里手动填的（最高优先）
 2. 平台专属覆盖（`src/name_aliases.py` 的 `OVERRIDES` / 在线词表里的 `overrides`）
 3. 在线同步的 `data/names.json`（`%LOCALAPPDATA%\LibCN\synced_names.json`，24 小时自动检查一次，可在右上角手动「同步词表」）
-4. `src/libcn_names_cn.py` + `popular_names.py` —— 内置词表（5220 条，社区通行译名）
+4. `src/libcn_names_cn.py` + `popular_names.py` —— 内置词表（5290 条，社区通行译名）
 
 在线词表 JSON 含 `names`（英文名 -> 中文名）、`aliases`（跨平台英文名变体 -> 规范英文名）、`overrides`（按平台覆盖译名），由 `python export_names.py` 从仓库源码导出。
 
@@ -192,7 +192,7 @@ LibCN/
 │   ├── steam_appid_cn.py   # Steam 官方/社区中文名补充（appid -> 中文名）
 │   ├── libcn_gui.py        # 图形界面（默认 Steam，可切换 Epic）
 │   ├── libcn_update.py     # 更新检查 + 在线词表同步
-│   ├── libcn_names_cn.py   # 内置词表（5220 条）
+│   ├── libcn_names_cn.py   # 内置词表（5290 条）
 │   ├── popular_names.py    # 热门游戏补充词表
 │   ├── name_aliases.py     # 跨平台英文名别名 / 平台专属译名覆盖
 │   ├── patch_steam.py      # Steam 命令行版写入脚本
@@ -244,6 +244,13 @@ LibCN/
 - **仅修改本地缓存**：不会影响你的 Epic 账号、游戏存档、云同步等
 
 ## 📝 更新日志
+
+### v1.0.13 (未发布)
+
+- 词表扩充到 5290 条：根据反馈补充 60 条缺失游戏词条（如《赦免者》《皇牌空战7：未知空域》《王冠战争：黑太子》《崛起：罗马之子》等），并修正《格莉斯的旅程》《深入》《智慧之海》《古堡迷踪》《极限国度》《新鬼泣》《警戒》等译名
+- 18 条中英混写标题统一为纯中文写法（如 `Riders 共和国` → `极限国度`、`DmC：鬼泣` → `新鬼泣`、`WARNO 警戒` → `警戒`），Steam、Epic 与自动守护均支持按词表直接清理
+- 没有合适中文译名的游戏保持英文原名（如 `DRACU-RIOT!`、`NBA 2K26`、`R.E.P.O.`），并清理 6 条与英文同名的无效词条，不再写入大小写变体
+- 修复旧版在线词表缓存覆盖新版内置词表的问题：在线词表版本更新时才覆盖内置词表，旧缓存不会把已修正的译名改回去
 
 ### v1.0.12 (2026-12-26)
 

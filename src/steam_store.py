@@ -407,9 +407,16 @@ def apply_to_manifests(lookup=None, progress=None):
         elif disp and core.has_cn(disp):
             # appinfo 在 Steam 中文界面已经显示中文：清单同步成同名，避免版本名被缩写
             cleaned_disp, cand_disp = core.mixed_cleanup(disp, lookup)
-            zh = cleaned_disp
-            if cand_disp:
+            if cleaned_disp != disp:
+                zh = cleaned_disp
                 en = cand_disp
+            else:
+                # 词表里直接收录了中英混写显示名的纯中文写法
+                zh_disp = lookup.zh(disp, appid=appid)
+                if zh_disp and zh_disp != disp and core.has_cn(zh_disp):
+                    zh = zh_disp
+                else:
+                    zh = disp
         elif cleaned_name != name:
             zh = cleaned_name
             en = cand_name
@@ -453,6 +460,11 @@ def apply_to_manifests(lookup=None, progress=None):
                             if cleaned != name:
                                 zh = cleaned
                                 src_en = cand
+                            else:
+                                # 词表里直接收录了中英混写名的纯中文写法
+                                zh2 = lookup.zh(name, appid=appid)
+                                if zh2 and zh2 != name and core.has_cn(zh2):
+                                    zh = zh2
                     else:
                         zh = lookup.zh(name, appid=appid)
             if not zh and typ not in ('Game', 'game'):

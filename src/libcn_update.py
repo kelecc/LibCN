@@ -180,8 +180,9 @@ def _clean_overrides(d):
 
 
 def load_remote_data():
-    """读取已同步的在线词表数据：names / aliases / overrides；没有或损坏时返回空结构"""
-    empty = {'names': {}, 'aliases': {}, 'overrides': {'epic': {}, 'steam': {}}}
+    """读取已同步的在线词表数据：version / names / aliases / overrides；没有或损坏时返回空结构"""
+    empty = {'version': '', 'names': {}, 'aliases': {},
+             'overrides': {'epic': {}, 'steam': {}}}
     try:
         with open(NAMES_FILE, encoding='utf-8') as fp:
             d = json.load(fp)
@@ -190,7 +191,8 @@ def load_remote_data():
         names = _clean_map(d.get('names'))
         if not names:
             return empty
-        return {'names': names,
+        return {'version': str(d.get('version') or ''),
+                'names': names,
                 'aliases': _clean_map(d.get('aliases')),
                 'overrides': _clean_overrides(d.get('overrides'))}
     except Exception:

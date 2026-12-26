@@ -183,10 +183,26 @@ def load_remote_table():
         return {}
 
 
+def _remote_is_newer():
+    """在线词表是否比内置词表新；旧同步缓存不覆盖新版内置词表"""
+    try:
+        from libcn_names_cn import NAMES_VERSION
+        remote = libcn_update.load_remote_data().get('version') or ''
+        return bool(remote and remote > NAMES_VERSION)
+    except Exception:
+        return False
+
+
 def full_table():
-    """合并词表（原始英文名 -> 中文名）：用户手动表 > 在线同步表 > 内置词表"""
-    t = load_base_table()
-    t.update(load_remote_table())
+    """合并词表（原始英文名 -> 中文名）：用户手动表 > 较新的一方（在线同步/内置）"""
+    base = {k: v for k, v in load_base_table().items() if v and has_cn(v)}
+    remote = {k: v for k, v in load_remote_table().items() if v and has_cn(v)}
+    if _remote_is_newer():
+        t = dict(base)
+        t.update(remote)
+    else:
+        t = dict(remote)
+        t.update(base)
     t.update(load_user_table())
     return t
 
@@ -268,45 +284,58 @@ def canon_name(s):
 
 def load_aliases():
     """跨平台英文名别名表：归一化后的变体 -> 归一化后的规范英文名"""
-    out = {}
+    builtin = {}
     try:
         from name_aliases import ALIASES
         for k, v in ALIASES.items():
             ck, cv = canon_name(k), canon_name(v)
             if ck and cv:
-                out[ck] = cv
+                builtin[ck] = cv
     except Exception:
         pass
+    remote = {}
     try:
-        remote = libcn_update.load_remote_data().get('aliases') or {}
-        for k, v in remote.items():
+        for k, v in (libcn_update.load_remote_data().get('aliases') or {}).items():
             ck, cv = canon_name(k), canon_name(v)
             if ck and cv:
-                out[ck] = cv
+                remote[ck] = cv
     except Exception:
         pass
+    if _remote_is_newer():
+        out = dict(builtin)
+        out.update(remote)
+    else:
+        out = dict(remote)
+        out.update(builtin)
     return out
 
 
 def load_overrides(platform):
     """平台专属译名覆盖：{归一化英文名: 中文名}"""
-    out = {}
+    builtin = {}
     try:
         from name_aliases import OVERRIDES
         for k, v in (OVERRIDES.get(platform) or {}).items():
             ck = canon_name(k)
             if ck and v:
-                out[ck] = v
+                builtin[ck] = v
     except Exception:
         pass
+    remote = {}
     try:
-        remote = libcn_update.load_remote_data().get('overrides') or {}
-        for k, v in (remote.get(platform) or {}).items():
+        remote_data = libcn_update.load_remote_data().get('overrides') or {}
+        for k, v in (remote_data.get(platform) or {}).items():
             ck = canon_name(k)
             if ck and v:
-                out[ck] = v
+                remote[ck] = v
     except Exception:
         pass
+    if _remote_is_newer():
+        out = dict(builtin)
+        out.update(remote)
+    else:
+        out = dict(remote)
+        out.update(builtin)
     return out
 
 
@@ -324,19 +353,27 @@ class Lookup:
         self.user_exact = {}
         self.user_canon = {}
 
-        def add_layer(d, exact=None, canon=None):
+        def add_layer(d, exact=None, canon=None, require_cn=False):
             exact = self.exact if exact is None else exact
             canon = self.canon if canon is None else canon
             for en, zh in d.items():
                 if not en or not zh:
+                    continue
+                if require_cn and not has_cn(zh):
                     continue
                 exact[en] = zh
                 c = canon_name(en)
                 if c:
                     canon[c] = zh
 
-        add_layer(load_base_table())
-        add_layer(load_remote_table())
+        base = load_base_table()
+        remote = load_remote_table()
+        if _remote_is_newer():
+            add_layer(base, require_cn=True)
+            add_layer(remote, require_cn=True)
+        else:
+            add_layer(remote, require_cn=True)
+            add_layer(base, require_cn=True)
         # 平台专属覆盖（内置 + 在线）：带版本后缀的精确条目一并覆盖
         for en, zh in load_overrides(platform).items():
             self.canon[en] = zh

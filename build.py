@@ -179,11 +179,6 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
             arcname = os.path.relpath(full, "dist")
             zf.write(full, arcname)
 
-# 在线词表数据文件也放到 dist 根目录，方便作为 Release 资产上传
-names_data = os.path.join(HERE, "data", "names.json")
-if os.path.exists(names_data):
-    shutil.copy2(names_data, os.path.join("dist", "names.json"))
-
 # 还原用户数据（不放进 zip 分发包）
 restore_user_data()
 
