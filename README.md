@@ -251,6 +251,10 @@ LibCN/
 - 多线程分段下载优化：分块重试不再重复累加字节，修复下载进度显示超过 100% 的问题
 - Steam 启动后校验改为等登录成功再执行：读取 `connection_log.txt` 确认登录完成后再校验 appinfo，避免登录过程中缓存还没写入导致漏修（读不到日志时最多等 120 秒兜底）
 - 更新时自动保留 `user_names.json`、`source_map.json`、`steam_sources.json` 及 `backups/`、`backups_steam/` 等用户数据
+- 词表扩充到 5220 条，新增 91 条常见游戏译名；支持剥离 `(2013)`、`(Classic)`、`Legacy Mode`、`Deathinitive/Warmastered Edition` 等年份/版本后缀
+- 新增中英混写清理：如 `纪念碑谷 (Monument Valley)`、`Wallpaper Engine：壁纸引擎` 会清理为纯中文，Steam 与 Epic 均支持
+- 清理 110 条与英文同名的无效词条；修复自动修复时闪黑窗口、180 秒冷却导致漏修的问题，并完善守护日志
+- 新增独立词表维护工具（位于 `tools/`，不随发布包分发）
 
 ### v1.0.11 (2026-12-25)
 
