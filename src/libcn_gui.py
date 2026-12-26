@@ -1345,7 +1345,7 @@ class App:
 
             def work():
                 try:
-                    zip_path = upd.download_update(asset, on_progress)
+                    zip_path = upd.download_update(asset, on_progress, rel.get('tag', ''))
                     self.root.after(0, lambda: set_status('正在解压更新包…'))
                     staging = upd.extract_update(zip_path)
                     self.root.after(0, lambda: set_status('更新准备完成，正在重启…'))

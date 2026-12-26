@@ -433,6 +433,35 @@ def _epic_pending():
     return n
 
 
+STEAM_LOGIN_VERIFY_DELAY = 3    # 登录成功后等界面/缓存稳定再校验
+STEAM_VERIFY_FALLBACK = 120     # 读不到登录日志时的兜底等待时间
+
+
+def _steam_log_size(sd):
+    try:
+        return os.path.getsize(os.path.join(sd, 'logs', 'connection_log.txt'))
+    except OSError:
+        return 0
+
+
+def _steam_login_since(sd, offset):
+    """读取 connection_log 自 offset 起的新内容，判断是否出现登录成功记录"""
+    p = os.path.join(sd, 'logs', 'connection_log.txt')
+    try:
+        size = os.path.getsize(p)
+        if size <= offset:
+            return False, offset
+        with open(p, 'rb') as f:
+            f.seek(offset)
+            chunk = f.read(min(size - offset, 2 * 1024 * 1024))
+        text = chunk.decode('utf-8', 'replace')
+        ok = ('[Logged On' in text
+              or ("RecvMsgClientLogOnResponse() :" in text and "'OK'" in text))
+        return ok, size
+    except OSError:
+        return False, offset
+
+
 def _repair_platform(platform):
     """只在平台未运行时执行；返回 (是否成功, 修复条目数)"""
     try:
@@ -694,6 +723,8 @@ def run_daemon():
         _check_platform('epic', state)
 
     steam_started_at = time.time() if steam_run else 0
+    steam_login_at = 0
+    steam_log_offset = 0
     steam_verify_done = True      # 守护启动时 Steam 已运行：本会话不做启动后校验
     epic_started_at = time.time() if epic_run else 0
     epic_verify_done = True       # 守护启动时 Epic 已运行：本会话不做启动后校验
@@ -750,50 +781,82 @@ def run_daemon():
                 else:
                     _log('Epic 退出后检查：无需修复')
 
-        # Steam 启动后校验：处理启动同步把刚改好的名字又覆盖回去的情况
+        # Steam 启动后校验：在登录成功进入库界面后检测一次，
+        # 处理启动同步把刚改好的名字又覆盖回去的情况
         if not steam_run and s_run:
             steam_started_at = now
+            steam_login_at = 0
+            steam_log_offset = 0
             steam_verify_done = not s.get('steam_post_verify')
-        if (s_run and not steam_verify_done
-                and s.get('steam_post_verify')
-                and now - steam_started_at >= 15):
-            steam_verify_done = True
             try:
-                pending = _steam_pending()
+                import steam_store
+                sd = steam_store.find_steam_dir()
+                if sd:
+                    steam_log_offset = _steam_log_size(sd)
             except Exception:
-                pending = 0
-            if pending <= 0:
-                _log('Steam 启动后校验：未发现被改回条目')
-            if pending > 0:
-                # 安全限制：只有“这次 Steam 是 LibCN 自己启动的”且“没有游戏在运行”时
-                # 才允许自动关闭并重启 Steam；用户手动打开的 Steam 或正在玩游戏时
-                # 一律不打断，等 Steam 退出后由退出检测自动修复。
-                manual_ok = bool(s.get('steam_verify_manual'))
-                if not _steam_launch_intent() and not manual_ok:
-                    _log('Steam 启动后校验发现 %d 项被改回，但 Steam 不是由 LibCN 启动，'
-                         '不自动重启，待 Steam 退出后修复' % pending)
-                elif _steam_game_running():
-                    _log('Steam 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
-                         '不自动重启，待 Steam 退出后修复' % pending)
-                else:
-                    _log('Steam 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
-                    try:
-                        import steam_store
-                        if steam_store.close_steam():
-                            _repair_platform('steam')
-                            state['steam_sig'] = _steam_signature()
-                            state['steam_checked_at'] = time.time()
-                            save_state(state)
-                            launched = steam_store.launch_steam()
-                            # 重新启动的这一次视为 LibCN 自己拉起的会话，不再重复触发校验；
-                            # 否则下一次启动检测会把刚拉起的 Steam 当成新启动，可能陷入重启循环
-                            s_run = True if launched else ('steam.exe' in process_names())
-                            steam_started_at = 0
-                            steam_verify_done = True
-                        else:
-                            _log('Steam 启动后二次修复失败：无法关闭 Steam')
-                    except Exception as e:
-                        _log('Steam 启动后二次修复失败：%s' % e)
+                pass
+        if s_run and not steam_verify_done and s.get('steam_post_verify'):
+            if not steam_login_at:
+                try:
+                    import steam_store
+                    sd = steam_store.find_steam_dir()
+                    if sd:
+                        seen, new_off = _steam_login_since(sd, steam_log_offset)
+                        steam_log_offset = max(steam_log_offset, new_off)
+                        if seen:
+                            steam_login_at = now
+                            _log('Steam 登录成功，%d 秒后校验 appinfo' % STEAM_LOGIN_VERIFY_DELAY)
+                except Exception:
+                    pass
+            ready = False
+            if steam_login_at and now - steam_login_at >= STEAM_LOGIN_VERIFY_DELAY:
+                ready = True
+            elif not steam_login_at and now - steam_started_at >= STEAM_VERIFY_FALLBACK:
+                ready = True
+                _log('未检测到 Steam 登录日志，按启动超时执行校验')
+            if ready:
+                steam_verify_done = True
+                try:
+                    pending = _steam_pending()
+                except Exception:
+                    pending = 0
+                if pending <= 0:
+                    _log('Steam 启动后校验：未发现被改回条目')
+                if pending > 0:
+                    # 安全限制：只有“这次 Steam 是 LibCN 自己启动的”且“没有游戏在运行”时
+                    # 才允许自动关闭并重启 Steam；用户手动打开的 Steam 或正在玩游戏时
+                    # 一律不打断，等 Steam 退出后由退出检测自动修复。
+                    manual_ok = bool(s.get('steam_verify_manual'))
+                    if not _steam_launch_intent() and not manual_ok:
+                        _log('Steam 启动后校验发现 %d 项被改回，但 Steam 不是由 LibCN 启动，'
+                             '不自动重启，待 Steam 退出后修复' % pending)
+                    elif _steam_game_running():
+                        _log('Steam 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
+                             '不自动重启，待 Steam 退出后修复' % pending)
+                    else:
+                        _log('Steam 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
+                        try:
+                            import steam_store
+                            # 关闭前再确认一次，避免校验后这几秒内用户刚好启动了游戏
+                            if _steam_game_running():
+                                _log('Steam 启动后校验发现 %d 项被改回，关闭前检测到游戏正在运行，'
+                                     '不自动重启，待 Steam 退出后修复' % pending)
+                            elif steam_store.close_steam():
+                                _repair_platform('steam')
+                                state['steam_sig'] = _steam_signature()
+                                state['steam_checked_at'] = time.time()
+                                save_state(state)
+                                launched = steam_store.launch_steam()
+                                # 重新启动的这一次视为 LibCN 自己拉起的会话，不再重复触发校验；
+                                # 否则下一次启动检测会把刚拉起的 Steam 当成新启动，可能陷入重启循环
+                                s_run = True if launched else ('steam.exe' in process_names())
+                                steam_started_at = 0
+                                steam_login_at = 0
+                                steam_verify_done = True
+                            else:
+                                _log('Steam 启动后二次修复失败：无法关闭 Steam')
+                        except Exception as e:
+                            _log('Steam 启动后二次修复失败：%s' % e)
 
         # Epic 启动后校验：Epic 启动/入库时会重写缓存，发现被改回时按安全规则二次修复
         if not epic_run and e_run:

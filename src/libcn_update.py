@@ -7,6 +7,7 @@
 import base64
 import ctypes
 import hashlib
+import http.cookiejar
 import json
 import os
 import queue
@@ -16,11 +17,12 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 
 REPO = 'kelecc/LibCN'
-APP_VERSION = '1.0.11'
+APP_VERSION = '1.0.12'
 BRANCH = 'main'
 
 # 同步下来的词表和状态放在用户可写目录（程序装在 Program Files 下时也能写）
@@ -49,6 +51,20 @@ NAMES_RAW = ('https://raw.githubusercontent.com/%s/%s/data/names.json'
 TIMEOUT = 8
 CHECK_INTERVAL = 24 * 3600   # 自动检查间隔：24 小时
 MIN_NAMES = 500              # 在线词表最少条数，太少的视为异常数据
+
+# 蓝奏云更新包镜像（国内下载更快；解析失败或文件不对时自动回退 GitHub）
+LANZOU_FOLDER_URL = 'https://kelecc.lanzoub.com/b0waaokyb'
+LANZOU_PASSWORD = '4o6j'
+LANZOU_DOWNLOAD_HOST = 'https://developer2oss.lanzouc.com:661'
+LANZOU_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+             'AppleWebKit/537.36 (KHTML, like Gecko) '
+             'Chrome/124.0.0.0 Safari/537.36')
+LANZOU_HEADERS = {
+    'User-Agent': LANZOU_UA,
+    'Accept': ('text/html,application/xhtml+xml,application/xml;q=0.9,'
+               'image/avif,image/webp,*/*;q=0.8'),
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+}
 
 
 class UpdateError(Exception):
@@ -321,6 +337,106 @@ def install_dir_writable(path):
         return False
 
 
+def _lanzou_headers(referer=None):
+    h = dict(LANZOU_HEADERS)
+    if referer:
+        h['Referer'] = referer
+    return h
+
+
+def resolve_lanzou_download(tag):
+    """
+    从蓝奏云分享文件夹里找到对应版本的 LibCN-v<版本>.zip，解析出临时直链。
+    找不到对应版本或解析失败时抛 UpdateError，由调用方回退 GitHub。
+    """
+    ver = (tag or '').lstrip('vV')
+    if not ver:
+        raise UpdateError('缺少版本号')
+    want_names = {
+        'libcn-v%s.zip' % ver.lower(),
+        'libcn-%s.zip' % ver.lower(),   # 兼容早期没带 v 的命名
+    }
+    folder_url = LANZOU_FOLDER_URL
+    base = '/'.join(folder_url.split('/', 3)[:3])
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+
+    def request(url, data=None, referer=None):
+        h = _lanzou_headers(referer)
+        if data is not None:
+            h['X-Requested-With'] = 'XMLHttpRequest'
+            h['Origin'] = base
+        req = urllib.request.Request(url, data=data, headers=h)
+        with opener.open(req, timeout=15) as r:
+            return r.read().decode('utf-8', 'ignore')
+
+    def pick(pattern, text):
+        m = re.search(pattern, text)
+        if not m:
+            raise UpdateError('蓝奏云页面结构已变化')
+        return m.group(1)
+
+    # 1) 打开分享文件夹页，取密码验证参数
+    html = request(folder_url)
+    fid = pick(r"ajaxfolder\.php\?file=(\d+)", html)
+    uid = pick(r"'uid'\s*:\s*'(\d+)'", html)
+    puid = pick(r"'puid'\s*:\s*'([^']+)'", html)
+    t = pick(r"var\s+ibjrzp\s*=\s*'([^']+)'", html)
+    k = pick(r"var\s+_hi41i\s*=\s*'([^']+)'", html)
+    # 2) 提交密码，拿到文件列表
+    form = urllib.parse.urlencode({
+        'lx': 2, 'fid': fid, 'uid': uid, 'puid': puid, 'pg': 1,
+        'rep': '0', 't': t, 'k': k, 'up': 1, 'ls': 1,
+        'pwd': LANZOU_PASSWORD,
+    }).encode('utf-8')
+    raw = request('https://apifile2.woozooo.com/ajaxfolder.php?file=' + fid,
+                  data=form, referer=folder_url)
+    try:
+        info = json.loads(raw)
+    except Exception:
+        raise UpdateError('蓝奏云文件列表解析失败')
+    if info.get('zt') != 1:
+        raise UpdateError('蓝奏云文件夹密码错误或列表获取失败')
+    chosen = None
+    for item in (info.get('text') or []):
+        if not isinstance(item, dict):
+            continue
+        name = (item.get('name_all') or '').strip()
+        if name.lower() in want_names:
+            chosen = item
+            break
+    if not chosen:
+        raise UpdateError('蓝奏云还没有上传对应版本的更新包')
+    file_id = chosen.get('id') or ''
+    if not file_id:
+        raise UpdateError('蓝奏云文件链接为空')
+    # 3) 打开文件页，取内嵌 iframe
+    file_url = base + '/' + file_id
+    html2 = request(file_url, referer=folder_url)
+    iframe = pick(r'<iframe[^>]+src="([^"]+)"', html2)
+    iframe_url = base + iframe if iframe.startswith('/') else iframe
+    # 4) 打开 iframe，取直链接口参数
+    html3 = request(iframe_url, referer=file_url)
+    fid2 = pick(r"ajaxfiles\.php\?file=(\d+)", html3)
+    wp_sign = pick(r"var\s+wp_sign\s*=\s*'([^']+)'", html3)
+    ajaxdata = pick(r"var\s+ajaxdata\s*=\s*'([^']+)'", html3)
+    form2 = urllib.parse.urlencode({
+        'action': 'downprocess', 'websignkey': ajaxdata,
+        'signs': ajaxdata, 'sign': wp_sign, 'websign': '2',
+        'kd': 0, 'ves': 1,
+    }).encode('utf-8')
+    raw2 = request(base + '/ajaxfiles.php?file=' + fid2, data=form2,
+                   referer=iframe_url)
+    try:
+        info2 = json.loads(raw2)
+    except Exception:
+        raise UpdateError('蓝奏云直链解析失败')
+    token = info2.get('url') or ''
+    if info2.get('zt') != 1 or not token:
+        raise UpdateError('蓝奏云直链获取失败')
+    return LANZOU_DOWNLOAD_HOST + '/file/' + token + '&toolsdown'
+
+
 def find_update_asset(rel):
     """从 Release 资产里找 zip 更新包：优先名字里带版本号的那个"""
     assets = rel.get('assets') or []
@@ -515,43 +631,15 @@ def _range_download(urls, tmp, total, progress=None, workers=10,
         raise UpdateError('下载文件大小不正确')
 
 
-def download_update(asset, progress=None):
-    """
-    下载更新包到本地临时目录，校验 sha256 后返回 zip 路径。
-    progress(done, total) 用于界面显示下载进度。
-    """
-    asset = asset or {}
-    user_agent = 'LibCN-app/' + APP_VERSION
-    urls = []
-    browser_url = asset.get('browser_download_url') or ''
-    if browser_url:
-        urls.append((browser_url, {
-            'User-Agent': user_agent,
-            'Accept': 'application/octet-stream, */*',
-        }))
-    api_url = asset.get('url') or ''
-    if api_url and api_url != browser_url:
-        # GitHub API 资产地址（会 302 到实际文件），github.com 直连不通时备用
-        urls.append((api_url, {
-            'User-Agent': user_agent,
-            'Accept': 'application/octet-stream',
-        }))
-    if not urls:
-        raise UpdateError('更新包没有下载地址')
-    try:
-        os.makedirs(UPDATE_DIR, exist_ok=True)
-    except Exception as e:
-        raise UpdateError('创建更新目录失败：%s' % e)
-    _remove_path(UPDATE_ZIP)
-    tmp = UPDATE_ZIP + '.part'
-    size_hint = int(asset.get('size') or 0)
+def _download_from_urls(urls, tmp, size_hint, progress=None, workers=10):
+    """从一组候选地址下载到 tmp；先试多线程分段，失败回退单线程"""
     done = 0
     total = size_hint
     last_err = None
     # 体积较大且知道大小时，先尝试多线程分段下载；失败再回退单线程
     if size_hint >= 1024 * 1024:
         try:
-            _range_download(urls, tmp, size_hint, progress)
+            _range_download(urls, tmp, size_hint, progress, workers=workers)
             done, total = size_hint, size_hint
         except Exception as e:
             last_err = e
@@ -562,7 +650,8 @@ def download_update(asset, progress=None):
         last_err = None
         for url, headers in urls:
             try:
-                done, total = _download_to_file(url, headers, tmp, progress, size_hint)
+                done, total = _download_to_file(
+                    url, headers, tmp, progress, size_hint)
                 last_err = None
                 break
             except Exception as e:
@@ -570,23 +659,77 @@ def download_update(asset, progress=None):
                 _remove_path(tmp)
         if last_err is not None:
             raise UpdateError('下载更新包失败：%s' % last_err)
+    return done, total
 
-    # GitHub Release 会提供 sha256 digest；没有时只能跳过校验
-    digest = (asset.get('digest') or '').strip().lower()
-    if digest.startswith('sha256:'):
-        want = digest.split(':', 1)[1]
-        if _sha256_file(tmp).lower() != want.lower():
-            _remove_path(tmp)
-            raise UpdateError('更新包校验失败，请重试或前往下载页手动更新')
-    if total and done != total:
-        _remove_path(tmp)
-        raise UpdateError('更新包下载不完整，请重试')
+
+def download_update(asset, progress=None, tag=''):
+    """
+    下载更新包到本地临时目录，校验 sha256 后返回 zip 路径。
+    优先从蓝奏云镜像下载，失败或校验不通过时自动回退 GitHub。
+    progress(done, total) 用于界面显示下载进度。
+    """
+    asset = asset or {}
+    user_agent = 'LibCN-app/' + APP_VERSION
+    github_urls = []
+    browser_url = asset.get('browser_download_url') or ''
+    if browser_url:
+        github_urls.append((browser_url, {
+            'User-Agent': user_agent,
+            'Accept': 'application/octet-stream, */*',
+        }))
+    api_url = asset.get('url') or ''
+    if api_url and api_url != browser_url:
+        # GitHub API 资产地址（会 302 到实际文件），github.com 直连不通时备用
+        github_urls.append((api_url, {
+            'User-Agent': user_agent,
+            'Accept': 'application/octet-stream',
+        }))
+    if not github_urls:
+        raise UpdateError('更新包没有下载地址')
     try:
-        os.replace(tmp, UPDATE_ZIP)
+        os.makedirs(UPDATE_DIR, exist_ok=True)
     except Exception as e:
-        _remove_path(tmp)
-        raise UpdateError('保存更新包失败：%s' % e)
-    return UPDATE_ZIP
+        raise UpdateError('创建更新目录失败：%s' % e)
+    _remove_path(UPDATE_ZIP)
+    tmp = UPDATE_ZIP + '.part'
+    size_hint = int(asset.get('size') or 0)
+    digest = (asset.get('digest') or '').strip().lower()
+
+    sources = []
+    if tag:
+        try:
+            lz_url = resolve_lanzou_download(tag)
+            if lz_url:
+                sources.append(('蓝奏云', [
+                    (lz_url, _lanzou_headers('https://kelecc.lanzoub.com/')),
+                ], 4))
+        except Exception:
+            pass   # 蓝奏云解析失败不报错，直接走 GitHub
+    sources.append(('GitHub', github_urls, 10))
+
+    last_err = None
+    for name, urls, workers in sources:
+        try:
+            done, total = _download_from_urls(
+                urls, tmp, size_hint, progress, workers=workers)
+            # GitHub Release 会提供 sha256 digest；没有时只能跳过校验
+            if digest.startswith('sha256:'):
+                want = digest.split(':', 1)[1]
+                if _sha256_file(tmp).lower() != want.lower():
+                    raise UpdateError('更新包校验失败')
+            if total and done != total:
+                raise UpdateError('更新包下载不完整，请重试')
+            try:
+                os.replace(tmp, UPDATE_ZIP)
+            except Exception as e:
+                raise UpdateError('保存更新包失败：%s' % e)
+            return UPDATE_ZIP
+        except Exception as e:
+            last_err = e
+            _remove_path(tmp)
+    if last_err is not None:
+        raise UpdateError('下载更新包失败：%s' % last_err)
+    raise UpdateError('下载更新包失败')
 
 
 def extract_update(zip_path):
