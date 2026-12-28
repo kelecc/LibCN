@@ -5,7 +5,7 @@
 """
 
 # 内置词表版本（修改词表时同步更新）；在线词表版本更新时才覆盖内置词表
-NAMES_VERSION = '2026-12-26T16:17:00'
+NAMES_VERSION = '2026-12-28T18:10:00'
 
 NAMES_CN = {
     "A Game Of Thrones: The Board Game Digital Edition": "权力的游戏：桌游数字版",
@@ -5324,6 +5324,54 @@ NAMES_CN = {
     "WHAT THE PAK?!": "搞什么鬼",
     "WRC 9 FIA世界拉力锦标赛": "世界拉力锦标赛 9",
     "《Spiritfarer®》Farewell版": "灵魂摆渡人：告别版",
+
+    # ---- 用户反馈补充（Steam 库截图）----
+    "Ben and Ed": "本与艾德",
+    "Ben and Ed - Blood Party": "本与艾德：血腥派对",
+    "First Person Tennis - The Real Tennis Simulator": "第一人称网球：真实网球模拟器",
+    "Football Manager 2019": "足球经理 2019",
+    "TrackMania² Canyon": "赛道狂飙2：峡谷",
+    "Wreckfest": "撞车嘉年华",
+    "Wreckfest Throw-A-Santa + Snowman": "撞车嘉年华：圣诞老人与雪人",
+    "MarZ: Tactical Base Defense": "MarZ：战术基地防御",
+    "Megaton Rainfall": "异形天降",
+    "Midnight Protocol": "午夜协议",
+    "Nature Calls": "自然的召唤",
+    "Osiris: New Dawn": "奥西里斯：新黎明",
+    "Osiris: New Dawn (Experimental)": "奥西里斯：新黎明（实验版）",
+    "Plague Inc: Evolved": "瘟疫公司：进化",
+    "PROTOTYPE 2": "虐杀原形 2",
+    "Regions Of Ruin": "废墟国度",
+    "Remember Me": "勿忘我",
+    "Sea of Thieves": "盗贼之海",
+    "Seeking Dawn": "寻找黎明",
+    "Social Credit Simulator": "社会信用模拟器",
+    "Starpoint Gemini Warlords": "星点战记：双子星系军阀",
+    "Sumoman": "相扑人",
+    "SUPERHOT: MIND CONTROL DELETE": "燥热：意念控制删除",
+    "SUPERHOT VR": "燥热 VR",
+    "The Red Lantern": "红灯笼",
+    "Ultimate Epic Battle Simulator": "史诗战争模拟器",
+    "Zero Hour": "零点时刻",
+    "ABZÛ": "智慧之海",
+    "Apollo 11 VR HD": "阿波罗11号 VR 高清版",
+    "Call of Duty: Modern Warfare 2": "使命召唤：现代战争2",
+    "Call of Duty: Modern Warfare 2 Campaign Remastered": "使命召唤：现代战争2 战役重制版",
+    "Call of Duty: Modern Warfare 2 Remastered": "使命召唤：现代战争2 重制版",
+    "Call of Duty: Modern Warfare Remastered": "使命召唤：现代战争 重制版",
+    "Cockroach Simulator": "蟑螂模拟器",
+    "Destroy All Humans!": "毁灭全人类！",
+    "Dune: Imperium": "沙丘：帝国",
+    "EVERSPACE™": "永恒空间",
+    "First Strike": "先发制人",
+    "Fly Simulator": "飞行模拟器",
+    "Flying Tigers: Shadows Over China": "飞虎队：中国上空的阴影",
+    "Goddess Of War Essa II": "战争女神艾莎 2",
+    "Guts and Glory": "勇气与荣耀",
+    "H1Z1: Test Server": "H1Z1：测试服",
+    "Hand Simulator": "手部模拟器",
+    "Hover": "炫空",
+    "Hover: Revolt of Gamers": "炫空：玩家起义",
 
 }
 
