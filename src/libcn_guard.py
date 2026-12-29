@@ -166,23 +166,22 @@ def _epic_running(procs=None):
     return 'epicgameslauncher.exe' in procs
 
 
-def _launch_intent(name, max_age=180):
-    """平台是否是在最近 max_age 秒内由 LibCN 自己启动的（脚本/一键汉化）"""
+def _read_launch_intent(name, max_age=180):
+    """读取启动记录，返回 (是否由 LibCN 在 max_age 秒内启动, 写入时的名称文件签名)"""
     try:
         p = os.path.join(DATA_DIR, '%s_launch.intent' % name)
-        with open(p, encoding='utf-8') as fp:
-            ts = float(fp.read().strip())
-        return 0 <= time.time() - ts <= max_age
+        raw = open(p, encoding='utf-8').read().strip()
+        sig = ''
+        if raw.startswith('{'):
+            d = json.loads(raw)
+            ts = float(d.get('ts') or 0)
+            sig = d.get('sig') or ''
+        else:
+            ts = float(raw)
+        ok = 0 <= time.time() - ts <= max_age
+        return ok, (sig if ok else '')
     except Exception:
-        return False
-
-
-def _steam_launch_intent(max_age=180):
-    return _launch_intent('steam', max_age)
-
-
-def _epic_launch_intent(max_age=300):
-    return _launch_intent('epic', max_age)
+        return False, ''
 
 
 def _any_process_under(prefixes):
@@ -352,26 +351,7 @@ def _steam_signature():
         sd = steam_store.find_steam_dir()
         if not sd:
             return 'none'
-        paths = []
-        ad = os.path.join(sd, 'appcache', 'appinfo')
-        try:
-            with os.scandir(ad) as it:
-                for e in it:
-                    if e.name.lower().endswith('.vdf'):
-                        paths.append(e.path)
-        except OSError:
-            pass
-        for sa in steam_store.find_steamapps_dirs(sd):
-            try:
-                with os.scandir(sa) as it:
-                    for e in it:
-                        ln = e.name.lower()
-                        if ln.startswith('appmanifest_') and ln.endswith('.acf'):
-                            paths.append(e.path)
-            except OSError:
-                pass
-        paths.sort(key=lambda x: x.lower())
-        return _hash_paths(paths + _extra_paths())
+        return _hash_paths(steam_store.name_file_paths(sd) + _extra_paths())
     except Exception:
         return 'error'
 
@@ -379,8 +359,19 @@ def _steam_signature():
 def _epic_signature():
     try:
         import libcn_core as core
-        paths = [core.CATALOG, core.find_library_cache() or '']
-        return _hash_paths(paths + _extra_paths())
+        return _hash_paths(core.epic_cache_paths() + _extra_paths())
+    except Exception:
+        return 'error'
+
+
+def _watch_sig(platform):
+    """只对保存游戏名的文件做轻量 stat 签名，不读文件内容"""
+    try:
+        if platform == 'steam':
+            import steam_store
+            return _hash_paths(steam_store.name_file_paths())
+        import libcn_core as core
+        return _hash_paths(core.epic_cache_paths())
     except Exception:
         return 'error'
 
@@ -446,7 +437,8 @@ def _epic_pending():
     return n
 
 
-STEAM_LOGIN_VERIFY_DELAY = 3    # 登录成功后等界面/缓存稳定再校验
+POST_VERIFY_DELAY = 3      # 名称文件变化后稳定多久再校验/修复
+POST_VERIFY_WINDOW = 180   # 平台启动后监测名称文件的最长时间（3 分钟）
 STEAM_VERIFY_FALLBACK = 120     # 读不到登录日志时的兜底等待时间
 
 
@@ -525,6 +517,141 @@ def _check_platform(platform, state):
         state[platform + '_checked_at'] = time.time()
         save_state(state)
     return n
+
+
+def _new_watch(platform, now):
+    """开始一次启动后监测；以 LibCN 写入后的文件签名为基线，避免启动瞬间被覆盖漏检"""
+    max_age = 180 if platform == 'steam' else 300
+    by_libcn, patch_sig = _read_launch_intent(platform, max_age)
+    w = {
+        'started_at': now,
+        'sig': patch_sig or _watch_sig(platform),
+        'changed_at': 0,
+        'pending': -1,
+        'restarted': False,
+        'by_libcn': by_libcn,
+        'done': False,
+        'login_at': 0,
+        'log_offset': 0,
+    }
+    if platform == 'steam':
+        try:
+            import steam_store
+            sd = steam_store.find_steam_dir()
+            if sd:
+                w['log_offset'] = _steam_log_size(sd)
+        except Exception:
+            pass
+    return w
+
+
+def _watch_tick(platform, w, now, s, state):
+    """启动后监测名称文件：变化后等 3 秒稳定再校验，发现改回则按安全规则二次修复。
+
+    返回 True 表示已自动重新启动平台。
+    """
+    if w.get('done'):
+        return False
+    name = 'Steam' if platform == 'steam' else 'Epic'
+    expired = now - w['started_at'] >= POST_VERIFY_WINDOW
+    if expired and not w['changed_at']:
+        w['done'] = True
+        _log('%s 启动后监测满 3 分钟，未发现需要修复的变化，停止监测名称文件' % name)
+        return False
+    if not expired:
+        sig = _watch_sig(platform)
+        if sig != w['sig']:
+            w['sig'] = sig
+            w['changed_at'] = now
+            w['pending'] = -1
+    if not w['changed_at'] or now - w['changed_at'] < POST_VERIFY_DELAY:
+        return False
+    # Steam 保留登录成功门槛，避免在登录过程中关闭重启
+    if platform == 'steam' and not w['login_at']:
+        try:
+            import steam_store
+            sd = steam_store.find_steam_dir()
+            if sd:
+                seen, new_off = _steam_login_since(sd, w['log_offset'])
+                w['log_offset'] = max(w['log_offset'], new_off)
+                if seen:
+                    w['login_at'] = now
+                    _log('Steam 登录成功')
+        except Exception:
+            pass
+        if not w['login_at']:
+            if now - w['started_at'] >= STEAM_VERIFY_FALLBACK:
+                w['login_at'] = now
+                _log('未检测到 Steam 登录日志，按启动超时继续监测')
+            else:
+                return False
+    if w['pending'] < 0:
+        try:
+            w['pending'] = _steam_pending() if platform == 'steam' else _epic_pending()
+        except Exception:
+            w['pending'] = 0
+        if w['pending'] <= 0:
+            # 文件有变化但名字不需要修（普通缓存更新），继续监测后续变化
+            w['changed_at'] = 0
+            return False
+    if w['restarted']:
+        w['done'] = True
+        return False
+    manual_key = 'steam_verify_manual' if platform == 'steam' else 'epic_verify_manual'
+    if not w['by_libcn'] and not s.get(manual_key):
+        _log('%s 启动后监测发现 %d 项被改回，但 %s 不是由 LibCN 启动，'
+             '不自动重启，待 %s 退出后修复' % (name, w['pending'], name, name))
+        w['done'] = True
+        return False
+    game_running = _steam_game_running if platform == 'steam' else _epic_game_running
+    if game_running():
+        _log('%s 启动后监测发现 %d 项被改回，检测到游戏正在运行，'
+             '不自动重启，待 %s 退出后修复' % (name, w['pending'], name))
+        w['done'] = True
+        return False
+    _log('%s 启动后监测发现 %d 项被同步改回，自动二次修复' % (name, w['pending']))
+    try:
+        if platform == 'steam':
+            import steam_store
+            # 关闭前再确认一次，避免校验后这几秒内用户刚好启动了游戏
+            if _steam_game_running():
+                _log('Steam 启动后监测发现 %d 项被改回，关闭前检测到游戏正在运行，'
+                     '不自动重启，待 Steam 退出后修复' % w['pending'])
+                w['done'] = True
+                return False
+            if not steam_store.close_steam():
+                _log('Steam 启动后二次修复失败：无法关闭 Steam')
+                w['done'] = True
+                return False
+            _repair_platform('steam')
+            state['steam_sig'] = _steam_signature()
+            state['steam_checked_at'] = time.time()
+            save_state(state)
+            launched = steam_store.launch_steam()
+        else:
+            import libcn_core as core
+            if _epic_game_running():
+                _log('Epic 启动后监测发现 %d 项被改回，关闭前检测到游戏正在运行，'
+                     '不自动重启，待 Epic 退出后修复' % w['pending'])
+                w['done'] = True
+                return False
+            if not core.close_epic():
+                _log('Epic 启动后二次修复失败：无法关闭 Epic')
+                w['done'] = True
+                return False
+            _repair_platform('epic')
+            state['epic_sig'] = _epic_signature()
+            state['epic_checked_at'] = time.time()
+            save_state(state)
+            launched = core.launch_epic()
+        w['restarted'] = True
+        w['done'] = True
+        _log('%s 已自动修复并重新启动，本次启动不再重复监测' % name)
+        return bool(launched)
+    except Exception as e:
+        _log('%s 启动后二次修复失败：%s' % (name, e))
+        w['done'] = True
+        return False
 
 
 # ------------------------------------------------------------ 开机自启 / 计划任务
@@ -735,12 +862,9 @@ def run_daemon():
     if not epic_run:
         _check_platform('epic', state)
 
-    steam_started_at = time.time() if steam_run else 0
-    steam_login_at = 0
-    steam_log_offset = 0
-    steam_verify_done = True      # 守护启动时 Steam 已运行：本会话不做启动后校验
-    epic_started_at = time.time() if epic_run else 0
-    epic_verify_done = True       # 守护启动时 Epic 已运行：本会话不做启动后校验
+    # 守护启动时平台已运行的不做启动后监测；之后每次检测到新启动再创建监测状态
+    steam_watch = None
+    epic_watch = None
     last_periodic = time.time()
     steam_exit_retry = False
 
@@ -756,6 +880,7 @@ def run_daemon():
 
         # 平台退出：等子进程收尾后自动修复
         if steam_run and not s_run:
+            steam_watch = None
             steam_exit_retry = False
             for _ in range(10):
                 if 'steamwebhelper.exe' not in process_names():
@@ -784,6 +909,7 @@ def run_daemon():
                 else:
                     _log('Steam 退出后检查：无需修复')
         if epic_run and not e_run:
+            epic_watch = None
             time.sleep(1.5)
             if 'epicgameslauncher.exe' in process_names():
                 _log('Epic 退出后很快又重新启动，跳过本次退出修复')
@@ -794,122 +920,29 @@ def run_daemon():
                 else:
                     _log('Epic 退出后检查：无需修复')
 
-        # Steam 启动后校验：在登录成功进入库界面后检测一次，
-        # 处理启动同步把刚改好的名字又覆盖回去的情况
+        # 平台启动后监测保存名字的文件（最多 3 分钟）：
+        # 文件变化后等 3 秒稳定再校验，确认被改回才按安全规则自动二次修复
         if not steam_run and s_run:
-            steam_started_at = now
-            steam_login_at = 0
-            steam_log_offset = 0
-            steam_verify_done = not s.get('steam_post_verify')
-            try:
-                import steam_store
-                sd = steam_store.find_steam_dir()
-                if sd:
-                    steam_log_offset = _steam_log_size(sd)
-            except Exception:
-                pass
-        if s_run and not steam_verify_done and s.get('steam_post_verify'):
-            if not steam_login_at:
-                try:
-                    import steam_store
-                    sd = steam_store.find_steam_dir()
-                    if sd:
-                        seen, new_off = _steam_login_since(sd, steam_log_offset)
-                        steam_log_offset = max(steam_log_offset, new_off)
-                        if seen:
-                            steam_login_at = now
-                            _log('Steam 登录成功，%d 秒后校验 appinfo' % STEAM_LOGIN_VERIFY_DELAY)
-                except Exception:
-                    pass
-            ready = False
-            if steam_login_at and now - steam_login_at >= STEAM_LOGIN_VERIFY_DELAY:
-                ready = True
-            elif not steam_login_at and now - steam_started_at >= STEAM_VERIFY_FALLBACK:
-                ready = True
-                _log('未检测到 Steam 登录日志，按启动超时执行校验')
-            if ready:
-                steam_verify_done = True
-                try:
-                    pending = _steam_pending()
-                except Exception:
-                    pending = 0
-                if pending <= 0:
-                    _log('Steam 启动后校验：未发现被改回条目')
-                if pending > 0:
-                    # 安全限制：只有“这次 Steam 是 LibCN 自己启动的”且“没有游戏在运行”时
-                    # 才允许自动关闭并重启 Steam；用户手动打开的 Steam 或正在玩游戏时
-                    # 一律不打断，等 Steam 退出后由退出检测自动修复。
-                    manual_ok = bool(s.get('steam_verify_manual'))
-                    if not _steam_launch_intent() and not manual_ok:
-                        _log('Steam 启动后校验发现 %d 项被改回，但 Steam 不是由 LibCN 启动，'
-                             '不自动重启，待 Steam 退出后修复' % pending)
-                    elif _steam_game_running():
-                        _log('Steam 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
-                             '不自动重启，待 Steam 退出后修复' % pending)
-                    else:
-                        _log('Steam 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
-                        try:
-                            import steam_store
-                            # 关闭前再确认一次，避免校验后这几秒内用户刚好启动了游戏
-                            if _steam_game_running():
-                                _log('Steam 启动后校验发现 %d 项被改回，关闭前检测到游戏正在运行，'
-                                     '不自动重启，待 Steam 退出后修复' % pending)
-                            elif steam_store.close_steam():
-                                _repair_platform('steam')
-                                state['steam_sig'] = _steam_signature()
-                                state['steam_checked_at'] = time.time()
-                                save_state(state)
-                                launched = steam_store.launch_steam()
-                                # 重新启动的这一次视为 LibCN 自己拉起的会话，不再重复触发校验；
-                                # 否则下一次启动检测会把刚拉起的 Steam 当成新启动，可能陷入重启循环
-                                s_run = True if launched else ('steam.exe' in process_names())
-                                steam_started_at = 0
-                                steam_login_at = 0
-                                steam_verify_done = True
-                            else:
-                                _log('Steam 启动后二次修复失败：无法关闭 Steam')
-                        except Exception as e:
-                            _log('Steam 启动后二次修复失败：%s' % e)
+            steam_watch = _new_watch('steam', now) if s.get('steam_post_verify') else None
+        if s_run and steam_watch:
+            if not s.get('steam_post_verify'):
+                steam_watch = None
+            else:
+                if _watch_tick('steam', steam_watch, now, s, state):
+                    s_run = True
+                if steam_watch.get('done'):
+                    steam_watch = None
 
-        # Epic 启动后校验：Epic 启动/入库时会重写缓存，发现被改回时按安全规则二次修复
         if not epic_run and e_run:
-            epic_started_at = now
-            epic_verify_done = not s.get('epic_post_verify')
-        if (e_run and not epic_verify_done
-                and s.get('epic_post_verify')
-                and now - epic_started_at >= 30):
-            epic_verify_done = True
-            try:
-                pending = _epic_pending()
-            except Exception:
-                pending = 0
-            if pending <= 0:
-                _log('Epic 启动后校验：未发现被改回条目')
-            if pending > 0:
-                manual_ok = bool(s.get('epic_verify_manual'))
-                if not _epic_launch_intent() and not manual_ok:
-                    _log('Epic 启动后校验发现 %d 项被改回，但 Epic 不是由 LibCN 启动，'
-                         '不自动重启，待 Epic 退出后修复' % pending)
-                elif _epic_game_running():
-                    _log('Epic 启动后校验发现 %d 项被改回，检测到游戏正在运行，'
-                         '不自动重启，待 Epic 退出后修复' % pending)
-                else:
-                    _log('Epic 启动后校验发现 %d 项被同步改回，自动二次修复' % pending)
-                    try:
-                        import libcn_core as core
-                        if core.close_epic():
-                            _repair_platform('epic')
-                            state['epic_sig'] = _epic_signature()
-                            state['epic_checked_at'] = time.time()
-                            save_state(state)
-                            launched = core.launch_epic()
-                            e_run = True if launched else ('epicgameslauncher.exe' in process_names())
-                            epic_started_at = 0
-                            epic_verify_done = True
-                        else:
-                            _log('Epic 启动后二次修复失败：无法关闭 Epic')
-                    except Exception as e:
-                        _log('Epic 启动后二次修复失败：%s' % e)
+            epic_watch = _new_watch('epic', now) if s.get('epic_post_verify') else None
+        if e_run and epic_watch:
+            if not s.get('epic_post_verify'):
+                epic_watch = None
+            else:
+                if _watch_tick('epic', epic_watch, now, s, state):
+                    e_run = True
+                if epic_watch.get('done'):
+                    epic_watch = None
 
         # 平台未运行期间定期检查文件变化（例如其它程序改了缓存 / 更新了词表）
         if now - last_periodic >= 30:

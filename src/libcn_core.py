@@ -11,6 +11,7 @@ LibCN 库译 —— 核心层
   catalog-cache.json   Epic 界面实际读的标题（全局）
   library-cache.json   库条目记录（分账号）
 """
+import hashlib
 import json
 import os
 import re
@@ -60,6 +61,38 @@ def find_library_cache():
             if os.path.exists(p):
                 return p
     return None
+
+
+def epic_cache_paths():
+    """保存 Epic 游戏名的缓存文件（全局 catalog + 当前账号 library）"""
+    return [CATALOG, find_library_cache() or '']
+
+
+def stat_signature(paths):
+    """文件列表的轻量签名（只看大小和修改时间，不读文件内容）"""
+    h = hashlib.sha1()
+    for p in paths:
+        try:
+            st = os.stat(p)
+            h.update(('%s|%s|%s|' % (p, st.st_size, st.st_mtime_ns)).encode(
+                'utf-8', 'replace'))
+        except OSError:
+            h.update(('%s|-|' % p).encode('utf-8', 'replace'))
+    return h.hexdigest()
+
+
+def write_launch_intent(name, sig=''):
+    """记录本次平台由 LibCN 启动，并保存写入后的名称文件签名作为启动后监测基线"""
+    try:
+        import time
+        dd = os.path.join(
+            os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
+        os.makedirs(dd, exist_ok=True)
+        with open(os.path.join(dd, '%s_launch.intent' % name), 'w',
+                  encoding='utf-8') as fp:
+            json.dump({'ts': time.time(), 'sig': sig}, fp)
+    except Exception:
+        pass
 
 
 def epic_running():
@@ -762,17 +795,8 @@ def launch_epic():
         r'%LOCALAPPDATA%\Epic Games\Launcher\EpicGamesLauncher.exe')
     if not os.path.exists(exe):
         return False
-    # 记录本次 Epic 是 LibCN 自己启动的，守护进程只对这类启动做“启动后校验并重启”
-    try:
-        import time
-        dd = os.path.join(
-            os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
-        os.makedirs(dd, exist_ok=True)
-        with open(os.path.join(dd, 'epic_launch.intent'), 'w',
-                  encoding='utf-8') as fp:
-            fp.write(str(time.time()))
-    except Exception:
-        pass
+    # 记录本次 Epic 是 LibCN 自己启动的，并保存写入后的名称文件签名作为监测基线
+    write_launch_intent('epic', stat_signature(epic_cache_paths()))
     if getattr(sys, 'frozen', False):
         # PyInstaller onedir 会把 _internal 加进 PATH，子进程 Epic 若继承了这个 PATH，
         # 会加载并锁住我们目录里的 VCRUNTIME140.dll 等运行库，导致以后无法重新打包。

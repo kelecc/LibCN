@@ -131,6 +131,33 @@ def _read_manifests(steam_dir=None):
     return items
 
 
+def name_file_paths(steam_dir=None):
+    """返回保存游戏名的文件：appinfo 分片缓存 + 各库 appmanifest 清单"""
+    sd = steam_dir or find_steam_dir()
+    if not sd:
+        return []
+    paths = []
+    ad = os.path.join(sd, 'appcache', 'appinfo')
+    try:
+        with os.scandir(ad) as it:
+            for e in it:
+                if e.name.lower().endswith('.vdf'):
+                    paths.append(e.path)
+    except OSError:
+        pass
+    for sa in find_steamapps_dirs(sd):
+        try:
+            with os.scandir(sa) as it:
+                for e in it:
+                    ln = e.name.lower()
+                    if ln.startswith('appmanifest_') and ln.endswith('.acf'):
+                        paths.append(e.path)
+        except OSError:
+            pass
+    paths.sort(key=lambda x: x.lower())
+    return paths
+
+
 # ------------------------------------------------------------ 运行状态 / 启停
 
 def steam_running():
@@ -209,16 +236,8 @@ def launch_steam():
     exe = os.path.join(d, 'steam.exe')
     if not os.path.exists(exe):
         return False
-    # 记录本次 Steam 是 LibCN 自己启动的，守护进程只对这类启动做“启动后校验并重启”
-    try:
-        dd = os.path.join(
-            os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'LibCN')
-        os.makedirs(dd, exist_ok=True)
-        with open(os.path.join(dd, 'steam_launch.intent'), 'w',
-                  encoding='utf-8') as fp:
-            fp.write(str(time.time()))
-    except Exception:
-        pass
+    # 记录本次 Steam 是 LibCN 自己启动的，并保存写入后的名称文件签名作为监测基线
+    core.write_launch_intent('steam', core.stat_signature(name_file_paths(d)))
     if getattr(sys, 'frozen', False):
         # 与 Epic 一样：启动时去掉 PyInstaller 的 _internal PATH，避免子进程锁住运行库
         internal = os.path.join(

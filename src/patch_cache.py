@@ -8,6 +8,7 @@
 用法：
   python src/patch_cache.py            # 只预览，不写入
   python src/patch_cache.py --apply    # 备份并写入（需先退出 Epic）
+  python src/patch_cache.py --apply --launch  # 写入后自动启动 Epic
 """
 import os
 import sys
@@ -20,6 +21,7 @@ import libcn_core as core
 
 def main():
     apply_ = '--apply' in sys.argv
+    launch_ = '--launch' in sys.argv
     lib = core.find_library_cache()
 
     print('catalog-cache :', core.CATALOG, os.path.exists(core.CATALOG))
@@ -70,7 +72,13 @@ def main():
     else:
         print('\n全部条目已汉化，无未匹配项。')
 
-    print('\n现在启动 Epic 即可看到中文名。')
+    if launch_:
+        if core.launch_epic():
+            print('\n已启动 Epic。')
+        else:
+            print('\n未能自动启动 Epic，请手动打开。')
+    else:
+        print('\n现在启动 Epic 即可看到中文名。')
     return 0
 
 
