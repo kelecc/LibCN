@@ -477,11 +477,76 @@ def _remove_path(path):
     """删除文件或目录，失败不抛异常（文件被占用时留给下次启动清理）"""
     try:
         if os.path.isdir(path):
-            shutil.rmtree(path)
+            # 先去掉只读属性再删，避免被杀毒软件或已解压残留卡住
+            for root, _dirs, files in os.walk(path, topdown=False):
+                for name in files:
+                    try:
+                        os.chmod(os.path.join(root, name), 0o666)
+                    except Exception:
+                        pass
+            shutil.rmtree(path, ignore_errors=True)
         elif os.path.exists(path):
+            try:
+                os.chmod(path, 0o666)
+            except Exception:
+                pass
             os.remove(path)
     except Exception:
         pass
+
+
+def _cleanup_prefixed_dirs(prefix):
+    """清理 update 目录下指定前缀的旧临时目录（如 staging、staging_xxx）"""
+    try:
+        for name in os.listdir(UPDATE_DIR):
+            if name == prefix or name.startswith(prefix + '_'):
+                _remove_path(os.path.join(UPDATE_DIR, name))
+    except Exception:
+        pass
+
+
+def _make_update_dir(prefix):
+    """每次更新用全新的临时目录，避免旧残留或被占用文件导致 Permission denied"""
+    base = os.path.join(UPDATE_DIR, '%s_%d_%d' % (
+        prefix, os.getpid(), int(time.time() * 1000)))
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
+def _replace_with_retry(src, dst, attempts=5):
+    """替换文件；目标被杀毒软件短暂占用时重试"""
+    last = None
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as e:
+            last = e
+            if i + 1 < attempts:
+                time.sleep(0.2 * (i + 1))
+    raise last
+
+
+def _write_zip_entry(zf, info, out, attempts=4):
+    """解压单个文件；被杀毒软件短暂锁定或残留文件挡住时清理后重试"""
+    last = None
+    for i in range(attempts):
+        try:
+            with zf.open(info) as src, open(out, 'wb') as dst:
+                shutil.copyfileobj(src, dst)
+            return
+        except OSError as e:
+            last = e
+            # 目标可能被占用/带只读属性，尽力清掉残留后再试
+            try:
+                if os.path.isfile(out):
+                    os.chmod(out, 0o666)
+                    os.remove(out)
+            except Exception:
+                pass
+            if i + 1 < attempts:
+                time.sleep(0.2 * (i + 1))
+    raise last
 
 
 def _download_to_file(url, headers, tmp, progress=None, size_hint=0):
@@ -722,7 +787,7 @@ def download_update(asset, progress=None, tag=''):
             if total and done != total:
                 raise UpdateError('更新包下载不完整，请重试')
             try:
-                os.replace(tmp, UPDATE_ZIP)
+                _replace_with_retry(tmp, UPDATE_ZIP)
             except Exception as e:
                 raise UpdateError('保存更新包失败：%s' % e)
             return UPDATE_ZIP
@@ -739,10 +804,10 @@ def extract_update(zip_path):
     解压更新包到 staging 目录（去掉 zip 顶层 LibCN/ 目录），返回 staging 路径。
     会跳过用户数据，并校验包内必须有 LibCN.exe 和 _internal。
     """
-    staging = UPDATE_STAGING
-    _remove_path(staging)
+    # 每次使用全新的 staging 目录：旧目录若被安全软件/残留文件占用也不会影响本次解压
+    _cleanup_prefixed_dirs('staging')
     try:
-        os.makedirs(staging, exist_ok=True)
+        staging = _make_update_dir('staging')
     except Exception as e:
         raise UpdateError('创建解压目录失败：%s' % e)
     max_total = 500 * 1024 * 1024   # 正常包约 50MB，超过 500MB 视为异常
@@ -776,8 +841,7 @@ def extract_update(zip_path):
                     raise UpdateError('更新包内容异常（体积过大）')
                 out = os.path.join(staging, *parts)
                 os.makedirs(os.path.dirname(out), exist_ok=True)
-                with zf.open(info) as src, open(out, 'wb') as dst:
-                    shutil.copyfileobj(src, dst)
+                _write_zip_entry(zf, info, out)
     except UpdateError:
         _remove_path(staging)
         raise
@@ -796,11 +860,10 @@ def start_update(staging, target, version=''):
     启动更新助手：先把当前程序复制到临时目录再运行。
     这样不依赖新包里的 exe 是否带助手代码，即使新包是旧版本构建也能完成替换。
     """
-    helper_dir = os.path.join(UPDATE_DIR, 'helper')
-    helper = os.path.join(helper_dir, 'LibCN.exe')
-    _remove_path(helper_dir)
+    _cleanup_prefixed_dirs('helper')
     try:
-        os.makedirs(helper_dir, exist_ok=True)
+        helper_dir = _make_update_dir('helper')
+        helper = os.path.join(helper_dir, 'LibCN.exe')
         if getattr(sys, 'frozen', False):
             cur_exe = os.path.abspath(sys.executable)
             cur_internal = os.path.join(os.path.dirname(cur_exe), '_internal')
@@ -870,10 +933,10 @@ def consume_update_result():
 def cleanup_after_update():
     """新版启动后清理更新临时文件（等更新助手完全退出再删）"""
     time.sleep(2)
-    _remove_path(UPDATE_STAGING)
+    _cleanup_prefixed_dirs('staging')
+    _cleanup_prefixed_dirs('helper')
     _remove_path(UPDATE_ZIP)
     _remove_path(UPDATE_ZIP + '.part')
-    _remove_path(os.path.join(UPDATE_DIR, 'helper'))
     target = install_dir()
     for name in ('_internal.old', 'LibCN.exe.old', '_internal.new', 'LibCN.exe.new'):
         _remove_path(os.path.join(target, name))
