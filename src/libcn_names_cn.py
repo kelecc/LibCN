@@ -5,7 +5,7 @@
 """
 
 # 内置词表版本（修改词表时同步更新）；在线词表版本更新时才覆盖内置词表
-NAMES_VERSION = '2026-12-28T18:10:00'
+NAMES_VERSION = '2026-12-30T18:07:00'
 
 NAMES_CN = {
     "A Game Of Thrones: The Board Game Digital Edition": "权力的游戏：桌游数字版",
@@ -5372,6 +5372,41 @@ NAMES_CN = {
     "Hand Simulator": "手部模拟器",
     "Hover": "炫空",
     "Hover: Revolt of Gamers": "炫空：玩家起义",
+
+    # ---- 用户反馈补充（2026-12-30 Steam 库截图）----
+    "Abstract Arena": "抽象竞技场",
+    "ACE COMBAT ZERO: THE BELKAN WAR": "皇牌空战 ZERO：贝尔卡战争",
+    "ACE COMBAT™ ZERO: THE BELKAN WAR": "皇牌空战 ZERO：贝尔卡战争",
+    "All Guns On Deck": "枪火甲板",
+    "Asleep 沉睡: Ato 1": "沉睡：第一幕",
+    "Asleep: Act 1": "沉睡：第一幕",
+    "Asleep: Ato 1": "沉睡：第一幕",
+    "Batman: Arkham Asylum GOTY Edition": "蝙蝠侠：阿卡姆疯人院 年度版",
+    "Batman: Arkham Asylum Game of the Year Edition": "蝙蝠侠：阿卡姆疯人院 年度版",
+    "Batman: Arkham City GOTY": "蝙蝠侠：阿卡姆之城 年度版",
+    "Batman: Arkham City - Game of the Year Edition": "蝙蝠侠：阿卡姆之城 年度版",
+    "Bloody and cruel story of toys": "玩具的血腥残酷故事",
+    "Castle Crashers": "城堡破坏者",
+    "Dokimon Quest": "心跳妖怪",
+    "Dokimon: Quest": "心跳妖怪",
+    "Drawful 2": "你画我猜 2",
+    "Earth 2160": "地球 2160",
+    "Enclave": "光暗包围战",
+    "Ghost Pirates of Vooju Island": "巫珠岛幽灵海盗",
+    "GOAT OF DUTY": "使命山羊",
+    "Great Hero's Beard": "大英雄的胡须",
+    "Headsnatchers": "脑袋捕手",
+    "Helton's Haunted Hotel": "赫尔顿的闹鬼酒店",
+    "Hurricane Abyss": "飓风深渊",
+    "Incitement 3": "煽动 3",
+    "Joana's Life": "乔安娜的生活",
+    "Manhunter": "追捕者",
+    "Neon Space 2": "霓虹太空 2",
+    "NieR Replicant ver.1.22474487139...": "尼尔：人工生命 ver.1.22474487139...",
+    "NieR Replicant ver.1.22474487139": "尼尔：人工生命 ver.1.22474487139...",
+    "NieR Replicant™ ver.1.22474487139...": "尼尔：人工生命 ver.1.22474487139...",
+    "PANICORE (恐慌)": "恐慌",
+    "PANICORE": "恐慌",
 
 }
 
