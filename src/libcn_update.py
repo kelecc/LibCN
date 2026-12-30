@@ -6,6 +6,7 @@
 """
 import base64
 import ctypes
+import filecmp
 import hashlib
 import http.cookiejar
 import json
@@ -383,8 +384,11 @@ def resolve_lanzou_download(tag):
     fid = pick(r"ajaxfolder\.php\?file=(\d+)", html)
     uid = pick(r"'uid'\s*:\s*'(\d+)'", html)
     puid = pick(r"'puid'\s*:\s*'([^']+)'", html)
-    t = pick(r"var\s+ibjrzp\s*=\s*'([^']+)'", html)
-    k = pick(r"var\s+_hi41i\s*=\s*'([^']+)'", html)
+    # 页面 JS 变量名会变化：先从 ajax 数据里读变量名，再按名字取值
+    t_name = pick(r"'t'\s*:\s*([A-Za-z0-9_]+)", html)
+    k_name = pick(r"'k'\s*:\s*([A-Za-z0-9_]+)", html)
+    t = pick(r"var\s+%s\s*=\s*'([^']*)'" % re.escape(t_name), html)
+    k = pick(r"var\s+%s\s*=\s*'([^']*)'" % re.escape(k_name), html)
     # 2) 提交密码，拿到文件列表
     form = urllib.parse.urlencode({
         'lx': 2, 'fid': fid, 'uid': uid, 'puid': puid, 'pg': 1,
@@ -698,13 +702,15 @@ def _range_download(urls, tmp, total, progress=None, workers=10,
         raise UpdateError('下载文件大小不正确')
 
 
-def _download_from_urls(urls, tmp, size_hint, progress=None, workers=10):
+def _download_from_urls(urls, tmp, size_hint, progress=None, workers=10,
+                        allow_range=True):
     """从一组候选地址下载到 tmp；先试多线程分段，失败回退单线程"""
     done = 0
     total = size_hint
     last_err = None
     # 体积较大且知道大小时，先尝试多线程分段下载；失败再回退单线程
-    if size_hint >= 1024 * 1024:
+    # 蓝奏云会把每个 Range 请求都算一次下载，所以蓝奏云传 allow_range=False 走单连接
+    if allow_range and size_hint >= 1024 * 1024:
         try:
             _range_download(urls, tmp, size_hint, progress, workers=workers)
             done, total = size_hint, size_hint
@@ -769,16 +775,17 @@ def download_update(asset, progress=None, tag=''):
             if lz_url:
                 sources.append(('蓝奏云', [
                     (lz_url, _lanzou_headers('https://kelecc.lanzoub.com/')),
-                ], 4))
+                ], 1, False))
         except Exception:
             pass   # 蓝奏云解析失败不报错，直接走 GitHub
-    sources.append(('GitHub', github_urls, 10))
+    sources.append(('GitHub', github_urls, 10, True))
 
     last_err = None
-    for name, urls, workers in sources:
+    for name, urls, workers, allow_range in sources:
         try:
             done, total = _download_from_urls(
-                urls, tmp, size_hint, progress, workers=workers)
+                urls, tmp, size_hint, progress, workers=workers,
+                allow_range=allow_range)
             # GitHub Release 会提供 sha256 digest；没有时只能跳过校验
             if digest.startswith('sha256:'):
                 want = digest.split(':', 1)[1]
@@ -1052,6 +1059,49 @@ def _stop_old_processes(target_exe):
         time.sleep(0.25)
 
 
+def _copy_file_retry(src, dst, attempts=5):
+    """复制单个文件；安全软件短暂占用目标文件时清理后重试"""
+    last = None
+    for i in range(attempts):
+        try:
+            shutil.copy2(src, dst)
+            return
+        except OSError as e:
+            last = e
+            try:
+                if os.path.isfile(dst):
+                    os.chmod(dst, 0o666)
+                    os.remove(dst)
+            except Exception:
+                pass
+            if i + 1 < attempts:
+                time.sleep(0.25 * (i + 1))
+    raise last
+
+
+def _copy_tree_with_retry(src, dst, link_from=None):
+    """复制目录：内容相同的旧文件用硬链接，其余单文件重试复制"""
+    for root, _dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        out_dir = dst if rel == '.' else os.path.join(dst, rel)
+        os.makedirs(out_dir, exist_ok=True)
+        for name in files:
+            s = os.path.join(root, name)
+            d = os.path.join(out_dir, name)
+            if link_from:
+                old = os.path.join(link_from, os.path.relpath(s, src))
+                try:
+                    if (os.path.isfile(old)
+                            and os.path.getsize(old) == os.path.getsize(s)
+                            and filecmp.cmp(old, s, shallow=False)):
+                        # 未变化的运行库直接硬链接，避免重复写入被安全软件盯上的 DLL
+                        os.link(old, d)
+                        continue
+                except OSError:
+                    pass
+            _copy_file_retry(s, d)
+
+
 def _apply_files_once(staging, target):
     """把 staging 里的程序文件替换到 target；失败会尽量回滚后抛出异常"""
     target_exe = os.path.join(target, 'LibCN.exe')
@@ -1082,8 +1132,8 @@ def _apply_files_once(staging, target):
     _remove_path(new_exe)
 
     # 1) 先把新内容复制到目标目录的临时位置，原程序此时还没动
-    shutil.copytree(staging_internal, tmp_internal)
-    shutil.copy2(staging_exe, new_exe)
+    _copy_tree_with_retry(staging_internal, tmp_internal, link_from=target_internal)
+    _copy_file_retry(staging_exe, new_exe)
 
     # 2) 替换 _internal 目录
     had_internal = os.path.isdir(target_internal)
